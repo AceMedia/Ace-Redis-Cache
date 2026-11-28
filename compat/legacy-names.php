@@ -95,6 +95,14 @@ final class AceRedisLegacyNames {
                     update_option($new, $value);
                     return $old_value; // unchanged, so nothing is written under the old name
                 }, 10, 2);
+                // A network keeps these rows in its site options.
+                add_filter('pre_site_option_' . $old, static function ($pre, $option, $network_id, $default) use ($new) {
+                    return get_network_option($network_id, $new, $default);
+                }, 10, 4);
+                add_filter('pre_update_site_option_' . $old, static function ($value, $old_value, $option, $network_id) use ($new) {
+                    update_network_option($network_id, $new, $value);
+                    return $old_value;
+                }, 10, 4);
             }
         }
 

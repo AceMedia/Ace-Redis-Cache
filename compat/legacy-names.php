@@ -84,6 +84,20 @@ final class AceRedisLegacyNames {
             }, 10, 99);
         }
 
+        // Once the rows are under the new names, a theme or plugin that still asks for the settings or the
+        // managed plugin list by the old row name is answered from, and writes to, the row in use.
+        if (self::NEW_SETTINGS === ACEREDIS_SETTINGS_OPTION) {
+            foreach (array(self::OLD_SETTINGS => self::NEW_SETTINGS, 'ace_managed_plugins' => 'aceredis_managed_plugins') as $old => $new) {
+                add_filter('pre_option_' . $old, static function ($pre, $option, $default) use ($new) {
+                    return get_option($new, $default);
+                }, 10, 3);
+                add_filter('pre_update_option_' . $old, static function ($value, $old_value) use ($new) {
+                    update_option($new, $value);
+                    return $old_value; // unchanged, so nothing is written under the old name
+                }, 10, 2);
+            }
+        }
+
         add_action('init', array(__CLASS__, 'drop_old_cron'), 1);
         add_action('admin_init', array(__CLASS__, 'old_form_fields'), 0);
 

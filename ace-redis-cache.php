@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Ace Redis Cache
  * Description: Smart Redis-powered caching with WordPress Block API support and configurable exclusions for any plugins.
- * Version: 0.10.0
+ * Version: 0.10.1
  * Author: Ace Media
  * Requires at least: 5.0
  * Requires PHP: 7.4
@@ -27,7 +27,7 @@ unset($aceredis_old, $aceredis_new);
 // aceredis-source-only:end
 
 // Define plugin constants
-define('ACEREDIS_CACHE_VERSION', '0.10.0');
+define('ACEREDIS_CACHE_VERSION', '0.10.1');
 define('ACEREDIS_CACHE_PLUGIN_FILE', __FILE__);
 define('ACEREDIS_CACHE_PLUGIN_PATH', plugin_dir_path(__FILE__));
 define('ACEREDIS_CACHE_PLUGIN_URL', plugin_dir_url(__FILE__));
@@ -312,6 +312,23 @@ function aceredis_cache() {
 function aceredis_soft_purge_page_cache($force = false) {
     $plugin = aceredis_cache();
     return $plugin && method_exists($plugin, 'soft_purge_page_cache') && $plugin->soft_purge_page_cache((bool) $force);
+}
+
+/**
+ * Refresh known pages in place instead of marking the whole site stale (see
+ * AceRedisCache::refresh_urls()). For imports and feed refreshes that know which pages changed:
+ * each stored copy is kept, marked stale and re-rendered in the background, desktop and mobile.
+ *
+ * @param string[] $urls  Absolute URLs on this site.
+ * @param bool     $prime False only marks the pages stale; they refresh when next visited.
+ * @return int|false Refreshes queued, or false when the page cache is not running here.
+ */
+function aceredis_refresh_urls(array $urls, $prime = true) {
+    $plugin = aceredis_cache();
+    if (!$plugin || !method_exists($plugin, 'refresh_urls')) {
+        return false;
+    }
+    return $plugin->refresh_urls($urls, (bool) $prime);
 }
 
 /**

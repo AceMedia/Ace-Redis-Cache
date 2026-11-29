@@ -102,7 +102,33 @@ $check('... and marked stale for both cache layers', $redis->rawCommand('GET', '
 $check('... and its refresh is queued first', is_array($prime) ? array_key_first($prime) : null, $page_url);
 $check('a device with no cached copy is not queued', is_array($prime) && isset($prime[$page_url . '#mobile']), false);
 $check('one refresh queued', $n, 1);
-$redis->rawCommand('DEL', 'page_cache:' . $core, 'ace:1:fresh:' . $core);
+
+// The public way in, for other plugins: aceredis_refresh_urls().
+$check('aceredis_refresh_urls() exists', function_exists('aceredis_refresh_urls'), true);
+$mobile_core = $call('page_core_key_for_url', [$page_url . '#mobile']);
+$plant = function () use ($redis, $core, $mobile_core) {
+    foreach ([$core, $mobile_core] as $k) {
+        $redis->rawCommand('SET', 'page_cache:' . $k, 'raw:<html>old</html>', 'EX', '600');
+        $redis->rawCommand('SET', 'ace:1:fresh:' . $k, time() . ':' . (time() + 600), 'EX', '600');
+    }
+};
+$plant();
+$plugin->get_cache_manager()->delete($prime_key);
+$n = aceredis_refresh_urls([$page_url, $page_url, 'https://elsewhere.example/not-ours/', '']);
+$prime = $plugin->get_cache_manager()->get($prime_key);
+$check('refresh_urls keeps the stored copies', [$redis->rawCommand('GET', 'page_cache:' . $core), $redis->rawCommand('GET', 'page_cache:' . $mobile_core)], ['raw:<html>old</html>', 'raw:<html>old</html>']);
+$check('... marks desktop and mobile stale', [$redis->rawCommand('GET', 'ace:1:fresh:' . $core), $redis->rawCommand('GET', 'ace:1:fresh:' . $mobile_core)], ['0:0', '0:0']);
+$check('... queues both devices once, and nothing from another site', is_array($prime) ? array_keys($prime) : null, [$page_url, $page_url . '#mobile']);
+$check('... and reports two refreshes', $n, 2);
+$plant();
+$plugin->get_cache_manager()->delete($prime_key);
+$n = aceredis_refresh_urls([$page_url], false);
+$prime = $plugin->get_cache_manager()->get($prime_key);
+$check('without priming the pages are only marked stale', [$redis->rawCommand('GET', 'ace:1:fresh:' . $core), $redis->rawCommand('GET', 'ace:1:fresh:' . $mobile_core)], ['0:0', '0:0']);
+$check('... and nothing is queued', [$n, is_array($prime) ? count($prime) : 0], [0, 0]);
+$check('an empty list queues nothing', aceredis_refresh_urls([]), 0);
+$redis->rawCommand('DEL', 'page_cache:' . $core, 'ace:1:fresh:' . $core, 'page_cache:' . $mobile_core, 'ace:1:fresh:' . $mobile_core);
+$plugin->get_cache_manager()->delete($prime_key);
 
 // Clean up (and keep the CLI shutdown fallback from running the queue these deletes add).
 $busy = $reflection->getProperty('deferred_processing');

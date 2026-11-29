@@ -4015,6 +4015,29 @@ class AceRedisCache {
     }
 
     /**
+     * Recache these pages in place for another plugin (an import, a feed refresh): the public
+     * way in to recache_urls(). Each stored copy, desktop and mobile, is marked stale and kept,
+     * and its refresh goes to the front of the refresher's queue, so visitors get the old page
+     * until the new one is ready. Pages with no stored copy are left alone. Use it instead of a
+     * soft purge whenever the change is to known pages rather than the whole site.
+     *
+     * @param string[] $urls  Absolute URLs on this site; others are ignored.
+     * @param bool     $prime False marks the pages stale without queueing a render: they are
+     *                        refreshed when next visited.
+     * @return int|false Refreshes queued, or false when the page cache is not running here.
+     */
+    public function refresh_urls(array $urls, $prime = true) {
+        if (empty($this->settings['enable_page_cache']) || !$this->cache_manager) {
+            return false;
+        }
+        $urls = array_values(array_unique(array_filter(array_map('strval', $urls))));
+        if (!$urls) {
+            return 0;
+        }
+        return $this->recache_urls($urls, [], $prime ? [] : $urls);
+    }
+
+    /**
      * Recache pages in place: each cached copy (desktop and mobile) is marked stale, so both
      * cache layers keep serving it and queue a refresh if it is still stale on the next visit,
      * and a refresh is queued now at the front of the refresher's queue. The refresh re-renders

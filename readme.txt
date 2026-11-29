@@ -4,7 +4,7 @@ Tags: cache, redis, performance, object cache, page cache
 Requires at least: 5.0
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 0.10.0
+Stable tag: 0.10.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -35,6 +35,9 @@ Clearing a URL with meaningful query parameters removes that exact normalised qu
 The registry is scoped to the configured site and path, with up to 256 live variants per path. Expired members make room for new entries. If the registry is full or Redis cannot record a URL, that response is served live. No global Redis scan or database flush is needed. Related archive refreshes also invalidate recorded query variants; identifying additional related archives remains the site's existing hook/filter behaviour.
 
 == Changelog ==
+
+= 0.10.1 =
+* New `aceredis_refresh_urls()` function for other plugins: refresh a list of known pages in place, desktop and mobile, instead of marking the whole site stale.
 
 = 0.10.0 =
 * Every option, hook, function, constant, scheduled event and WP-CLI command now uses the single `aceredis` prefix. Constants set in wp-config.php are now `ACEREDIS_*`, and the WP-CLI commands are `wp aceredis ...`.

@@ -62,10 +62,11 @@ class Status {
      */
     public static function redis(
         #[\SensitiveParameter]
-        array $settings
+        array $settings,
+        $with_counters = false
     ) {
         $start = hrtime(true);
-        $result = RedisConnection::probe($settings);
+        $result = RedisConnection::probe($settings, $with_counters);
         $result['ms'] = round((hrtime(true) - $start) / 1e6, 1);
         return $result;
     }
@@ -102,6 +103,9 @@ class Status {
     public static function summary() {
         $settings = (array) SettingsStore::get_settings([]);
         $off = AceRedisCache::is_switched_off();
+        $redis = (!$off && !empty($settings['enabled'])) ? self::redis($settings, true) : ['ok' => false, 'reason' => $off ? 'off_switch' : 'disabled', 'message' => '', 'ms' => 0.0];
+        $counters = $redis['server_counters'] ?? RedisHealth::server_counters(null);
+        unset($redis['server_counters']);
         return [
             'version' => defined('ACEREDIS_CACHE_VERSION') ? ACEREDIS_CACHE_VERSION : '',
             'php' => PHP_VERSION,
@@ -116,7 +120,7 @@ class Status {
             'early_serve' => defined('ACEREDIS_EARLY_SERVE') && ACEREDIS_EARLY_SERVE,
             'host' => (string) ($settings['host'] ?? ''),
             'port' => (int) ($settings['port'] ?? 0),
-            'redis' => (!$off && !empty($settings['enabled'])) ? self::redis($settings) : ['ok' => false, 'reason' => $off ? 'off_switch' : 'disabled', 'message' => '', 'ms' => 0.0],
+            'redis' => $redis,
             // Behind Sentinel: which server is the primary now, and when that last changed.
             'sentinel' => (!$off && !empty($settings['enabled'])) ? Sentinel::status($settings) : null,
             // Redis Cluster: each primary and whether it answers, and the keys across them.
@@ -125,6 +129,8 @@ class Status {
             'outage_markers' => array_values(array_filter(OutageMarker::LAYERS, [OutageMarker::class, 'pending'])),
             'opcache' => self::opcache(),
             'warmer' => CacheWarmer::status($settings),
+            'redis_server' => $counters,
+            'circuit_breaker_open' => RedisConnection::is_circuit_breaker_open(),
             'backend' => Backend::current($settings),
             'apcu' => Backend::is_apcu($settings) ? Backend::apcu_status() : null,
             'local_tier' => Backend::local_tier_status($settings),

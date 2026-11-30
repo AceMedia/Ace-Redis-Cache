@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Ace Redis Cache
  * Description: Smart Redis-powered caching with WordPress Block API support and configurable exclusions for any plugins.
- * Version: 0.12.0
+ * Version: 0.13.0
  * Author: Ace Media
  * Requires at least: 5.0
  * Requires PHP: 7.4
@@ -27,7 +27,7 @@ unset($aceredis_old, $aceredis_new);
 // aceredis-source-only:end
 
 // Define plugin constants
-define('ACEREDIS_CACHE_VERSION', '0.12.0');
+define('ACEREDIS_CACHE_VERSION', '0.13.0');
 define('ACEREDIS_CACHE_PLUGIN_FILE', __FILE__);
 define('ACEREDIS_CACHE_PLUGIN_PATH', plugin_dir_path(__FILE__));
 define('ACEREDIS_CACHE_PLUGIN_URL', plugin_dir_url(__FILE__));
@@ -318,7 +318,7 @@ class AceRedisCacheBootstrap {
         }
         
         // Status records, transients and the scheduled warm left by the optional integrations.
-        foreach (array('aceredis_varnish_status', 'aceredis_cloudflare_status', 'aceredis_warm_cursor', 'aceredis_warm_last', 'aceredis_image_markup_revision', 'aceredis_cache_clear_job') as $aceredis_option) {
+        foreach (array('aceredis_varnish_status', 'aceredis_cloudflare_status', 'aceredis_warm_cursor', 'aceredis_warm_last', 'aceredis_image_markup_revision', 'aceredis_cache_clear_job', 'aceredis_navigation_model') as $aceredis_option) {
             delete_option($aceredis_option);
             delete_site_option($aceredis_option);
         }

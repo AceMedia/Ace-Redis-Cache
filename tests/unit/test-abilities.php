@@ -33,6 +33,7 @@ class AbilitiesTest extends TestCase {
 
     const NAMES = [
         'ace-redis-cache/status',
+        'ace-redis-cache/set-object-cache',
         'ace-redis-cache/flush',
         'ace-redis-cache/purge-url',
         'ace-redis-cache/refresh-urls',
@@ -100,6 +101,20 @@ class AbilitiesTest extends TestCase {
             $this->assertFalse($ability['meta']['mcp']['public'], $name . ' is offered to agents by default');
             $this->assertArrayNotHasKey('public', $ability['meta'], $name);
         }
+    }
+
+    public function testSetObjectCachePreservesLegacyPageModeAndOtherSettings() {
+        $store = \AceMedia\RedisCache\SettingsStore::class;
+        $GLOBALS['ace_test_options'] = [];
+        $original = ['mode' => 'full', 'enabled' => 0, 'enable_transient_cache' => 0];
+        $store::update_settings($original);
+        $this->assertInstanceOf(WP_Error::class, Abilities::set_object_cache(['enabled' => 'no']));
+        $this->assertSame($original, $store::get_settings());
+        foreach ([true, true, false] as $enabled) {
+            $this->assertSame(['enabled' => $enabled], Abilities::set_object_cache(['enabled' => $enabled]));
+            $this->assertSame($original + ['enable_page_cache' => 1, 'enable_object_cache' => (int) $enabled], $store::get_settings());
+        }
+        unset($GLOBALS['ace_test_options']);
     }
 
     public function testNamesAndSchemasFitTheApiRules() {

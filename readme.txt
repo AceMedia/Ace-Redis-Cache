@@ -4,7 +4,7 @@ Tags: cache, redis, performance, object cache, page cache
 Requires at least: 5.0
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 0.12.0
+Stable tag: 0.13.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -190,6 +190,13 @@ An existing application manifest or overlapping service worker takes priority. I
 
 == Changelog ==
 
+= 0.13.0 =
+* Report Redis server cache hits, misses, memory, keys and circuit-breaker state through Site Health and the status ability.
+* Add a privileged ability to set the object cache preference. Keep admin-bar assets during production builds.
+* Recognise registered dynamic blocks with context-independent public text for Varnish fragments.
+* Optionally prefetch one likely next-post link using locally supplied aggregate counts and native WordPress speculation rules.
+* Pair with Lens 1.4.4 for responsive WebP or AVIF with retained originals in the same cached page.
+
 = 0.12.0 =
 * ARC respects gzip and Brotli refusals in the browser's Accept-Encoding header. WordPress and early cache hits validate compressed page data before sending it. ARC preserves existing Vary fields.
 * When Ace Popular Posts is available, the warmer can use its existing aggregate rankings for up to a quarter of each batch, capped at ten eligible pages. ARC collects no visitor histories. This option is off by default.
@@ -370,4 +377,4 @@ Cloudflare (optional, off by default). This plugin can ask Cloudflare to clear i
 
 OPcache command line commands send a signed request to this site's own address, so that the web server acts on its own OPcache. Nothing is sent anywhere else.
 
-JavaScript and CSS sources are included under assets/src. The [source for this release](https://github.com/AceMedia/Ace-Redis-Cache/tree/v0.12.0) includes package.json and webpack.config.js for rebuilding the distributed assets with npm ci and npm run build.
+JavaScript and CSS sources are included under assets/src. The [source for this release](https://github.com/AceMedia/Ace-Redis-Cache/tree/v0.13.0) includes package.json and webpack.config.js for rebuilding the distributed assets with npm ci and npm run build.

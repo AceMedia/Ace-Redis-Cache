@@ -834,6 +834,11 @@ location ~* \.(css|js|png|jpg|jpeg|gif|webp|avif|svg|ico|woff|woff2|ttf|eot|otf|
                     <label><input type="checkbox" name="aceredis_cache_settings[enable_resource_hints]" value="1" <?php checked(!empty($settings['enable_resource_hints'])); ?> /> <?php esc_html_e('Preload the local WOFF2 font used for body text when the theme declares one', 'ace-redis-cache'); ?></label>
                 </div>
                 <div class="setting-field">
+                    <input type="hidden" name="aceredis_cache_settings[enable_ml_preloading]" value="0" />
+                    <label><input type="checkbox" name="aceredis_cache_settings[enable_ml_preloading]" value="1" <?php checked(!empty($settings['enable_ml_preloading'])); ?> /> <?php esc_html_e('Prefetch a likely next post using aggregate navigation counts', 'ace-redis-cache'); ?></label>
+                    <p class="description"><?php esc_html_e('Train the site model with wp aceredis navigation train. Eligible public posts can prefetch one matching link using the WordPress speculation rules. ARC collects no visitor history.', 'ace-redis-cache'); ?></p>
+                </div>
+                <div class="setting-field">
                     <label for="aceredis-hint-hosts"><?php esc_html_e('Preconnect to these HTTPS asset hosts', 'ace-redis-cache'); ?></label>
                     <textarea id="aceredis-hint-hosts" name="aceredis_cache_settings[resource_hint_hosts]" rows="2"><?php echo esc_textarea($settings['resource_hint_hosts'] ?? ''); ?></textarea>
                     <p class="description"><?php esc_html_e('Optional. Enter one hostname per line, highest priority first. The browser can connect to up to two hosts when WordPress has queued their assets. Only list hosts that can receive a connection before visitor consent.', 'ace-redis-cache'); ?></p>

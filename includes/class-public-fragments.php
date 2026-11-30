@@ -7,6 +7,7 @@ if (!defined('ABSPATH')) { exit; }
 final class PublicFragments {
     private const PATH = '/aceredis-public-fragment/';
     private static $registry;
+    private static $blocks = [];
     public static $private_request = false;
 
     public static function boot() {
@@ -17,6 +18,7 @@ final class PublicFragments {
             self::$private_request = true;
             add_action('send_headers', 'nocache_headers', PHP_INT_MAX);
         }
+        add_filter('render_block', [__CLASS__, 'mark_public_block'], 20, 2);
         add_action('parse_request', [__CLASS__, 'endpoint'], 1);
         if (isset($_SERVER['HTTP_X_ACEREDIS_ESI']) && hash_equals(ACEREDIS_PUBLIC_ESI_TOKEN, wp_unslash((string) $_SERVER['HTTP_X_ACEREDIS_ESI'])) && self::guest_request()) {
             // The page store holds ordinary inline HTML. Only the outgoing Varnish response
@@ -42,6 +44,11 @@ final class PublicFragments {
                 if (is_string($name) && preg_match('/^[a-z][a-z0-9-]{0,47}$/D', $name) && is_array($item)
                     && isset($item['text'], $item['ttl']) && is_callable($item['text']) && (int) $item['ttl'] > 0) {
                     self::$registry[$name] = $item;
+                    if (!empty($item['block']) && is_string($item['block'])) {
+                        $block = $item['block'];
+                        // Ambiguous mappings leave the original block alone.
+                        self::$blocks[$block] = array_key_exists($block, self::$blocks) ? false : $name;
+                    }
                 }
             }
         }
@@ -55,6 +62,39 @@ final class PublicFragments {
         $text = esc_html((string) call_user_func($item['text']));
         if (!defined('ACEREDIS_PUBLIC_ESI_TOKEN') || strlen((string) ACEREDIS_PUBLIC_ESI_TOKEN) < 32 || !self::guest_request()) { return $text; }
         return '<span data-aceredis-public-fragment="' . esc_attr($name) . '">' . $text . '</span>';
+    }
+
+    /** Recognise only the registered dynamic block's own, context-independent public text. */
+    public static function mark_public_block($html, $block) {
+        if ($html === '' || !self::guest_request() || is_admin() || is_user_logged_in()
+            || (defined('REST_REQUEST') && REST_REQUEST) || empty($block['blockName'])
+            || !empty($block['attrs']) || !empty($block['innerBlocks'])) {
+            return $html;
+        }
+        $registry = self::registry();
+        $slug = self::$blocks[$block['blockName']] ?? false;
+        if (!$slug || !class_exists('WP_Block_Type_Registry')) {
+            return $html;
+        }
+        $type = \WP_Block_Type_Registry::get_instance()->get_registered($block['blockName']);
+        if (!$type || !$type->is_dynamic() || !empty($type->uses_context)) {
+            return $html;
+        }
+        $text = esc_html((string) call_user_func($registry[$slug]['text']));
+        if ($text === '') {
+            return $html;
+        }
+        $marker = '<span data-aceredis-public-fragment="' . esc_attr($slug) . '">' . $text . '</span>';
+        if ($html === $text) {
+            return $marker;
+        }
+        // Preserve the block's native single wrapper, including all attributes. A nested
+        // element, contextual output or a different string cannot become a shared fragment.
+        if (preg_match('~^(\s*<(p|span|div)(?:\s+[^<>]*)?>)([^<>]*)(</\2>\s*)$~iD', $html, $parts)
+            && $parts[3] === $text) {
+            return $parts[1] . $marker . $parts[4];
+        }
+        return $html;
     }
 
     private static function prefix() {

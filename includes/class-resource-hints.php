@@ -11,11 +11,14 @@ if (!defined('ABSPATH')) exit;
 
 class ResourceHints {
     public static function defaults() {
-        return ['enable_critical_css' => false, 'enable_resource_hints' => false, 'resource_hint_hosts' => ''];
+        return ['enable_critical_css' => false, 'enable_resource_hints' => false, 'enable_ml_preloading' => false, 'resource_hint_hosts' => ''];
     }
 
     public static function sanitize(array $input) {
         $out = [];
+        if (array_key_exists('enable_ml_preloading', $input)) {
+            $out['enable_ml_preloading'] = filter_var($input['enable_ml_preloading'], FILTER_VALIDATE_BOOLEAN);
+        }
         if (array_key_exists('enable_critical_css', $input)) {
             $out['enable_critical_css'] = filter_var($input['enable_critical_css'], FILTER_VALIDATE_BOOLEAN);
         }
@@ -35,6 +38,9 @@ class ResourceHints {
     }
 
     public static function boot(array $settings) {
+        if (!empty($settings['enabled']) && !empty($settings['enable_ml_preloading'])) {
+            add_action('wp_load_speculation_rules', [NavigationPredictions::class, 'add_rule'], PHP_INT_MAX);
+        }
         if (empty($settings['enable_resource_hints']) || empty($settings['enabled'])) {
             return;
         }

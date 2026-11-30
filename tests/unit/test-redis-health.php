@@ -108,6 +108,19 @@ class RedisHealthTest extends TestCase {
         RedisHealth::flush_counters(null, '');
     }
 
+    public function testServerCountersReadOnlyThreeInfoSections() {
+        $redis = $this->redis();
+        $this->assertSame([
+            'keyspace_hits' => 900, 'keyspace_misses' => 100, 'hit_ratio_percent' => 90.0,
+            'used_memory_bytes' => 52428800, 'keys' => 150,
+        ], RedisHealth::server_counters($redis));
+        $this->assertSame([['INFO', 'stats'], ['INFO', 'memory'], ['INFO', 'keyspace']], $redis->log);
+        $redis->info['keyspace'] = [];
+        $this->assertSame(0, RedisHealth::server_counters($redis)['keys']);
+        $redis->refuse = ['info'];
+        $this->assertSame(RedisHealth::server_counters(null), RedisHealth::server_counters($redis));
+    }
+
     private function redis(array $stats = [], array $memory = []) {
         $redis = new RedisHealthFakeRedis();
         $redis->info['stats'] = $stats + ['keyspace_hits' => '900', 'keyspace_misses' => '100', 'evicted_keys' => '0', 'expired_keys' => '7'];

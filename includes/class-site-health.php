@@ -166,7 +166,7 @@ class SiteHealth {
     public static function debug_information($info) {
         $s = Status::summary();
         $settings = (array) SettingsStore::get_settings([]);
-        unset($settings['password']);
+        unset($settings['password'], $settings['cloudflare_api_token']);
         $fields = [
             'version' => ['label' => 'Version', 'value' => $s['version']],
             'extension' => ['label' => 'PHP Redis extension', 'value' => $s['extension'] !== '' ? $s['extension'] : 'not installed'],
@@ -176,6 +176,17 @@ class SiteHealth {
             'backend' => ['label' => 'Back end', 'value' => $s['backend'] === 'apcu' ? 'APCu (this server only)' : 'Redis'],
             'local_tier' => ['label' => 'Local memory tier', 'value' => !$s['local_tier']['enabled'] ? 'off' : ($s['local_tier']['ignored'] ? 'on, ignored on APCu' : 'on, ' . $s['local_tier']['ttl'] . ' s')],
         ];
+        $fields['circuit_breaker'] = ['label' => __('Redis circuit breaker', 'ace-redis-cache'), 'value' => $s['circuit_breaker_open'] ? __('Open', 'ace-redis-cache') : __('Closed', 'ace-redis-cache')];
+        $counter_labels = [
+            'keyspace_hits' => __('Redis server hits', 'ace-redis-cache'),
+            'keyspace_misses' => __('Redis server misses', 'ace-redis-cache'),
+            'hit_ratio_percent' => __('Redis server hit ratio (%)', 'ace-redis-cache'),
+            'used_memory_bytes' => __('Redis server memory used (bytes)', 'ace-redis-cache'),
+            'keys' => __('Redis server keys across databases', 'ace-redis-cache'),
+        ];
+        foreach ($counter_labels as $key => $label) {
+            $fields[$key] = ['label' => $label, 'value' => $s['redis_server'][$key] ?? __('Unavailable', 'ace-redis-cache')];
+        }
         if (!empty($s['apcu'])) {
             $fields['apcu'] = ['label' => 'APCu', 'value' => Backend::describe($s['apcu'])];
             $fields['apcu_state'] = ['label' => 'APCu state file', 'value' => $s['apcu']['state']['path'] . ($s['apcu']['state']['writable_here'] ? ', writable' : ', NOT writable')];

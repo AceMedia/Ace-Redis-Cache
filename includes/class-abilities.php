@@ -128,6 +128,18 @@ class Abilities {
                                 'ms' => ['type' => 'number', 'description' => __('Time the check took, in milliseconds.', 'ace-redis-cache')],
                             ],
                         ],
+                        'circuit_breaker_open' => $flag,
+                        'redis_server' => [
+                            'type' => 'object',
+                            'description' => __('Counters across applications using the connected Redis server or responding cluster primaries. Unavailable figures are null.', 'ace-redis-cache'),
+                            'properties' => [
+                                'keyspace_hits' => ['type' => ['integer', 'null']],
+                                'keyspace_misses' => ['type' => ['integer', 'null']],
+                                'hit_ratio_percent' => ['type' => ['number', 'null']],
+                                'used_memory_bytes' => ['type' => ['integer', 'null']],
+                                'keys' => ['type' => ['integer', 'null']],
+                            ],
+                        ],
                         'dropins' => [
                             'type' => 'object',
                             'additionalProperties' => [
@@ -156,6 +168,25 @@ class Abilities {
                 'execute_callback' => [__CLASS__, 'run_status'],
                 'permission_callback' => $permission,
                 'meta' => $meta(true, false, true),
+            ],
+            'ace-redis-cache/set-object-cache' => [
+                'label' => __('Set object caching', 'ace-redis-cache'),
+                'description' => __('Set the Enable Object Cache preference for subsequent requests. Persistent object-cache drop-in management is a separate setting.', 'ace-redis-cache'),
+                'category' => self::CATEGORY,
+                'input_schema' => [
+                    'type' => 'object',
+                    'properties' => ['enabled' => $flag],
+                    'required' => ['enabled'],
+                    'additionalProperties' => false,
+                ],
+                'output_schema' => [
+                    'type' => 'object',
+                    'properties' => ['enabled' => $flag],
+                    'required' => ['enabled'],
+                ],
+                'execute_callback' => [__CLASS__, 'set_object_cache'],
+                'permission_callback' => $permission,
+                'meta' => $meta(false, false, true),
             ],
             'ace-redis-cache/flush' => [
                 'label' => __('Flush the cache', 'ace-redis-cache'),
@@ -258,6 +289,28 @@ class Abilities {
             $summary['redis']['message'] = str_replace([$host . ':' . $port, $host], __('the Redis server', 'ace-redis-cache'), $summary['redis']['message']);
         }
         return $summary;
+    }
+
+    /** Set the same object-layer preference as the settings screen, including legacy mode settings. */
+    public static function set_object_cache($input) {
+        if (!is_array($input) || !isset($input['enabled']) || !is_bool($input['enabled'])) {
+            return new \WP_Error('aceredis_invalid_object_cache', __('Choose enabled or disabled.', 'ace-redis-cache'));
+        }
+        if (AceRedisCache::is_switched_off()) {
+            return new \WP_Error('aceredis_switched_off', __('The cache is switched off in wp-config.php.', 'ace-redis-cache'));
+        }
+        $settings = (array) SettingsStore::get_settings([]);
+        if (!isset($settings['enable_page_cache']) && !isset($settings['enable_object_cache'])) {
+            $settings['enable_page_cache'] = ($settings['mode'] ?? 'full') === 'full' ? 1 : 0;
+        }
+        $wanted = $input['enabled'] ? 1 : 0;
+        if (!isset($settings['enable_object_cache']) || (int) $settings['enable_object_cache'] !== $wanted) {
+            $settings['enable_object_cache'] = $wanted;
+            if (!SettingsStore::update_settings($settings) && SettingsStore::get_settings(null) !== $settings) {
+                return new \WP_Error('aceredis_save_failed', __('Could not save the object cache preference.', 'ace-redis-cache'));
+            }
+        }
+        return ['enabled' => $input['enabled']];
     }
 
     /**

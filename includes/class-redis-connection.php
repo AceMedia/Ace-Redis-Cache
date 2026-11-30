@@ -34,8 +34,8 @@ class RedisConnection {
     private $redis;
     private $settings;
     private $persistent_id = 'aceredis_cache';
-    private $circuit_breaker_key = 'aceredis_circuit_breaker';
-    private $circuit_breaker_window = 60; // Seconds to keep circuit open
+    private const CIRCUIT_BREAKER_KEY = 'aceredis_circuit_breaker';
+    private const CIRCUIT_BREAKER_WINDOW = 60; // Seconds to keep circuit open
     /** @var bool The last attempt to reach Redis from this object failed. */
     private $unavailable = false;
     /** @var float When a connection attempt from this object last failed (0 = it has not). */
@@ -101,7 +101,7 @@ class RedisConnection {
 
         // Check if circuit breaker should be bypassed
         if (!$bypass_circuit_breaker && !$this->should_bypass_circuit_breaker()) {
-            if ($this->is_circuit_breaker_open()) {
+            if (self::is_circuit_breaker_open()) {
                 $this->unavailable = true;
                 return null;
             }
@@ -425,7 +425,8 @@ class RedisConnection {
         array $seeds,
         #[\SensitiveParameter]
         array $settings,
-        $database
+        $database,
+        $with_counters = false
     ) {
         $fail = function ($message) {
             return ['ok' => false, 'reason' => 'cluster', 'message' => $message];
@@ -445,12 +446,16 @@ class RedisConnection {
             if (!$redis->ping()) {
                 return $fail(sprintf('The cluster answered, but not every primary did: %s. A cluster with a primary down refuses every key, so the cache cannot be switched on until it is back.', $redis->getLastError()));
             }
+            $success = ['ok' => true, 'reason' => '', 'message' => ''];
+            if ($with_counters) {
+                $success['server_counters'] = RedisHealth::server_counters($redis);
+            }
         } catch (\Throwable $e) {
             return $fail(sprintf('The cluster did not answer a test command (%s).', $e->getMessage()));
         } finally {
             $redis->close();
         }
-        return ['ok' => true, 'reason' => '', 'message' => ''];
+        return $success;
     }
 
     /**
@@ -466,7 +471,8 @@ class RedisConnection {
      */
     public static function probe(
         #[\SensitiveParameter]
-        array $settings
+        array $settings,
+        $with_counters = false
     ) {
         $host = (string) ($settings['host'] ?? '127.0.0.1');
         $port = (int) ($settings['port'] ?? 6379);
@@ -483,6 +489,7 @@ class RedisConnection {
             $socket = '';
         }
         $memo = md5($host . '|' . $port . '|' . $password . '|' . ($tls ? 1 : 0) . '|' . $username . '|' . $socket . '|' . $database . '|' . ($sentinel ? implode(',', $sentinel['sentinels']) . '/' . $sentinel['service'] : '') . '|' . implode(',', $cluster));
+        $memo .= $with_counters ? ':counters' : '';
         if (isset(self::$probe_results[$memo])) {
             return self::$probe_results[$memo];
         }
@@ -497,7 +504,7 @@ class RedisConnection {
             return $fail('extension_missing', 'The PHP Redis extension (phpredis) is not installed on this server, so the cache cannot be switched on. Ask your host to enable php-redis, then save again.');
         }
         if ($cluster) {
-            return self::$probe_results[$memo] = self::probe_cluster($cluster, $settings, $database);
+            return self::$probe_results[$memo] = self::probe_cluster($cluster, $settings, $database, $with_counters);
         }
         if ($sentinel !== null) {
             // Ask the sentinels afresh: this is the moment the details are being checked.
@@ -601,6 +608,10 @@ class RedisConnection {
             if (!$pong) {
                 return $fail('no_answer', sprintf('Redis at %s did not answer a test command.', $where));
             }
+            $success = ['ok' => true, 'reason' => '', 'message' => ''];
+            if ($with_counters) {
+                $success['server_counters'] = RedisHealth::server_counters($redis);
+            }
         } catch (\Throwable $e) {
             return $fail('connection_refused', sprintf('Could not connect to Redis at %s (%s).', $where, $e->getMessage()));
         } finally {
@@ -608,7 +619,7 @@ class RedisConnection {
                 try { $redis->close(); } catch (\Throwable $e) {}
             }
         }
-        return self::$probe_results[$memo] = ['ok' => true, 'reason' => '', 'message' => ''];
+        return self::$probe_results[$memo] = $success;
     }
 
     /**
@@ -867,16 +878,16 @@ class RedisConnection {
      *
      * @return bool True if circuit breaker is open
      */
-    private function is_circuit_breaker_open() {
-        $breaker_time = get_transient($this->circuit_breaker_key);
-        return $breaker_time && (time() - $breaker_time) < $this->circuit_breaker_window;
+    public static function is_circuit_breaker_open() {
+        $breaker_time = get_transient(self::CIRCUIT_BREAKER_KEY);
+        return $breaker_time && (time() - $breaker_time) < self::CIRCUIT_BREAKER_WINDOW;
     }
     
     /**
      * Open circuit breaker to prevent further Redis attempts
      */
     private function open_circuit_breaker() {
-        set_transient($this->circuit_breaker_key, time(), $this->circuit_breaker_window);
+        set_transient(self::CIRCUIT_BREAKER_KEY, time(), self::CIRCUIT_BREAKER_WINDOW);
     }
     
     /**

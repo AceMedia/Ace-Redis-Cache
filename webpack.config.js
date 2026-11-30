@@ -14,7 +14,8 @@ module.exports = (env, argv) => {
     output: {
       path: path.resolve(__dirname, 'assets/dist'),
       filename: isProduction ? '[name].min.js' : '[name].js',
-      clean: true
+      // These shipped files are maintained outside the settings bundle.
+      clean: { keep: /^(?:admin-bar\.css|admin-bar\.min\.js|admin-styles\.min\.css\.map)$/ }
     },
     
     module: {

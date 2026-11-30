@@ -146,15 +146,9 @@ class RedisHealth {
         }
 
         // Keyspace: total keys across the databases, for context only.
-        $keyspace = self::info_section($redis, 'keyspace');
-        if ($keyspace !== null) {
-            $total = 0;
-            foreach ($keyspace as $name => $line) {
-                if (strpos((string) $name, 'db') === 0 && preg_match('/keys=(\d+)/', (string) $line, $m)) {
-                    $total += (int) $m[1];
-                }
-            }
-            $out['keyspace'] = ['available' => true, 'keys' => $total];
+        $keys = self::key_count(self::info_section($redis, 'keyspace', true));
+        if ($keys !== null) {
+            $out['keyspace'] = ['available' => true, 'keys' => $keys];
         }
 
         $out['available'] = $out['hit_ratio']['available'] || $out['memory']['available']
@@ -563,6 +557,35 @@ class RedisHealth {
         return $total > 0 ? round(((int) $hits / $total) * 100, 1) : null;
     }
 
+    /** Read counters from the active Redis connection without scanning keys or recording a sample. */
+    public static function server_counters($redis) {
+        $stats = $redis ? self::info_section($redis, 'stats') : null;
+        $memory = $redis ? self::info_section($redis, 'memory') : null;
+        $keyspace = $redis ? self::info_section($redis, 'keyspace', true) : null;
+        $hits = isset($stats['keyspace_hits']) ? (int) $stats['keyspace_hits'] : null;
+        $misses = isset($stats['keyspace_misses']) ? (int) $stats['keyspace_misses'] : null;
+        return [
+            'keyspace_hits' => $hits,
+            'keyspace_misses' => $misses,
+            'hit_ratio_percent' => $hits !== null && $misses !== null ? self::ratio($hits, $misses) : null,
+            'used_memory_bytes' => isset($memory['used_memory']) ? (int) $memory['used_memory'] : null,
+            'keys' => self::key_count($keyspace),
+        ];
+    }
+
+    private static function key_count($keyspace) {
+        if ($keyspace === null) {
+            return null;
+        }
+        $total = 0;
+        foreach ($keyspace as $name => $line) {
+            if (preg_match('/^db[0-9]+$/', (string) $name) && preg_match('/(?:^|,)keys=([0-9]+)/', (string) $line, $matches)) {
+                $total += (int) $matches[1];
+            }
+        }
+        return $total;
+    }
+
     /**
      * One INFO section as an array, or null when the server refuses or returns nothing useful.
      *
@@ -570,14 +593,14 @@ class RedisHealth {
      * @param string $section
      * @return array|null
      */
-    private static function info_section($redis, $section) {
+    private static function info_section($redis, $section, $allow_empty = false) {
         try {
             $info = $redis->info($section);
         } catch (\Throwable $t) {
             Logger::trace('Ace Redis Cache: INFO ' . $section . ' refused: ' . $t->getMessage());
             return null;
         }
-        if (!is_array($info) || !$info) {
+        if (!is_array($info) || (!$info && !$allow_empty)) {
             return null;
         }
         // Some clients nest the section under its name.

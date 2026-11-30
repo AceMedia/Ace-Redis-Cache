@@ -10,7 +10,7 @@
 
 # Ace Redis Cache
 
-<a href="readme.txt"><img alt="Version 0.12.0" src="https://img.shields.io/badge/version-0.12.0-f39510?style=flat-square&labelColor=1b1d1e"></a>
+<a href="readme.txt"><img alt="Version 0.13.0" src="https://img.shields.io/badge/version-0.13.0-f39510?style=flat-square&labelColor=1b1d1e"></a>
 <a href="https://wordpress.org/"><img alt="WordPress 5.0 or later" src="https://img.shields.io/badge/WordPress-5.0%2B-f39510?style=flat-square&labelColor=1b1d1e"></a>
 <a href="https://www.php.net/"><img alt="PHP 7.4 to 8.6" src="https://img.shields.io/badge/PHP-7.4%20to%208.6-f39510?style=flat-square&labelColor=1b1d1e"></a>
 <a href="https://github.com/AceMedia/Ace-Redis-Cache/wiki/Requirements-and-hosting"><img alt="Redis recommended" src="https://img.shields.io/badge/Redis-recommended-f39510?style=flat-square&labelColor=1b1d1e"></a>
@@ -36,7 +36,14 @@ Everything is in the free plugin. There is no premium version, no licence key an
 
 The **page cache** stores whole pages. The **object cache** stores the posts, terms, options and transients WordPress would otherwise fetch again on every request. Use either, or both.
 
-## What’s new in 0.12.0
+## What’s new in 0.13.0
+
+- **Redis diagnostics.** Site Health and the status ability report Redis server hits, misses, memory, key counts and the circuit breaker. Administrators can set the object cache preference through the WordPress Abilities API.
+- **Varnish.** A registered, context-independent dynamic block can keep its wrapper while Varnish refreshes its public text separately. [Configuration and example](examples/public-fragments.md)
+- **Next-post prefetch.** Train an optional site model on aggregate post-to-post counts you already have. WordPress can prefetch one eligible link from a public post. ARC records no browsing history. [Training and evaluation](examples/navigation-predictions.md)
+- **Image fallback.** With Lens 1.4.4, one Redis page can serve WebP or AVIF and a retained JPEG or PNG. The browser chooses its format. [Ace Image Enhancer](https://lens.acemedia.ninja/)
+
+## What changed in 0.12.0
 
 - **Compression.** Redis can keep a compressed copy while ARC delivers readable HTML to a browser that declines gzip or Brotli. ARC checks stored compressed data before replaying it.
 - **Popular pages.** With cache warming enabled, you can separately switch on popularity prioritisation. It reserves up to a quarter of each batch, capped at ten slots, for eligible posts which already have aggregate views in Ace Popular Posts. The remaining slots keep the rest of the site moving through the queue.
@@ -128,7 +135,7 @@ Everything is on the settings screen, in five tabs: Connection, Caching, Exclusi
 | Logged-in page cache | off |
 | Dynamic microcache | off, 10 seconds |
 
-[![The v0.12.0 settings screen with Redis selected](https://raw.githubusercontent.com/wiki/AceMedia/Ace-Redis-Cache/img/settings/settings-connection.png)](https://github.com/AceMedia/Ace-Redis-Cache/wiki/Configuration-reference)
+[![The v0.13.0 settings screen with Redis selected](https://raw.githubusercontent.com/wiki/AceMedia/Ace-Redis-Cache/img/settings/settings-connection.png)](https://github.com/AceMedia/Ace-Redis-Cache/wiki/Configuration-reference)
 
 Every setting is listed in the [Configuration reference](https://github.com/AceMedia/Ace-Redis-Cache/wiki/Configuration-reference).
 

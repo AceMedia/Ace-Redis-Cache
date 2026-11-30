@@ -119,6 +119,17 @@ class API_Handler {
         ]);
         
         // Test connection endpoint
+        register_rest_route($this->namespace, '/settings/export', [
+            'methods' => 'GET',
+            'callback' => [$this, 'export_settings_route'],
+            'permission_callback' => [$this, 'check_permissions'],
+        ]);
+        register_rest_route($this->namespace, '/settings/import', [
+            'methods' => 'POST',
+            'callback' => [$this, 'import_settings_route'],
+            'permission_callback' => [$this, 'check_permissions'],
+        ]);
+
         register_rest_route($this->namespace, '/test-connection', [
             'methods' => 'POST',
             'callback' => [$this, 'test_connection'],
@@ -1026,6 +1037,36 @@ class API_Handler {
      * @param \WP_REST_Request $request
      * @return \WP_REST_Response
      */
+    /** The settings as a downloadable export. The password is left out unless asked for. */
+    public function export_settings_route($request) {
+        return new \WP_REST_Response([
+            'success' => true,
+            'data' => SettingsPorter::export((bool) $request->get_param('with_password')),
+        ], 200);
+    }
+
+    /** Import an export file's contents (sent as the "export" parameter, a JSON string). */
+    public function import_settings_route($request) {
+        $raw = $request->get_param('export');
+        if (!is_string($raw) || $raw === '' || strlen($raw) > 262144) {
+            return new \WP_Error('aceredis_import_invalid', 'Choose a settings export file first.', ['status' => 400]);
+        }
+        $data = SettingsPorter::decode($raw);
+        if (is_wp_error($data)) {
+            $data->add_data(['status' => 400]);
+            return $data;
+        }
+        $result = SettingsPorter::import($data);
+        if (is_wp_error($result)) {
+            $result->add_data(['status' => $result->get_error_code() === 'aceredis_connection_test_failed' ? 409 : 400]);
+            return $result;
+        }
+        return new \WP_REST_Response([
+            'success' => true,
+            'data' => $result + ['message' => $result['changed'] ? sprintf('%d settings changed. Reload the page to see them.', count($result['changed'])) : 'Nothing to change.'],
+        ], 200);
+    }
+
     public function test_connection($request) {
         try {
             $start_time = microtime(true);

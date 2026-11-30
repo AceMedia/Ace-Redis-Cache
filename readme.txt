@@ -4,7 +4,7 @@ Tags: cache, redis, performance, object cache, page cache
 Requires at least: 5.0
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 0.10.4
+Stable tag: 0.10.5
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -89,7 +89,44 @@ A delete or flush that cannot reach Redis leaves a small marker file in wp-conte
 
 From 0.10.4 the plugin's internal trace lines are only written when wp-config.php has `define('ACEREDIS_DEBUG_TRACE', true);` as well as `WP_DEBUG`. Real problems (a connection that failed, a value that could not be read) are still logged under `WP_DEBUG`.
 
+= Which WP-CLI commands are there? =
+
+* `wp aceredis status [--format=json]`: whether the cache is on, whether Redis answers, and the state of each drop-in. Exits with an error when the cache is on but Redis is not answering.
+* `wp aceredis flush [--pages] [--objects] [--blocks]`: flush this site's cached data. With no option, everything.
+* `wp aceredis purge <url>...`: delete the stored copies of one or more pages.
+* `wp aceredis warm [<url>...] [--mark-only]`: refresh pages in place. With no URL, the home page.
+* `wp aceredis dropin status|install|remove [object|advanced|all]`: manage the plugin's own drop-ins. A drop-in that belongs to something else is never touched.
+* `wp aceredis enable [--skip-test]` and `wp aceredis disable`.
+* `wp aceredis settings export [<file>] [--with-password]` and `wp aceredis settings import <file> [--dry-run]`.
+* `wp aceredis block-cache stats|flush`, `wp aceredis autoload-top` and `wp aceredis trim-autoload --names=...`.
+
+On multisite add `--url=` for the site you mean.
+
+= Can I copy my settings to another site? =
+
+Yes. On the Diagnostics tab, Export settings downloads a JSON file and Import settings reads one back; `wp aceredis settings export` and `import` do the same. The Redis password is left out unless you ask for it, and a file without one keeps the password the site already has. Only settings this version knows are imported. An import that would switch the cache on, or point it at another Redis, tests the connection first.
+
+= Does it report to Site Health? =
+
+Yes. Tools > Site Health has four tests: whether Redis answers, whether the drop-ins are installed and current (and `WP_CACHE` is set), whether OPcache is on and has room, and whether a cache invalidation is still waiting for Redis. The Info tab lists the plugin's settings, without the password.
+
+= How do I keep my own cache group in Redis? =
+
+The object cache keeps a fixed list of groups in Redis. From a plugin or mu-plugin, add yours once the object cache is running:
+
+`if ( function_exists( 'aceredis_add_persistent_groups' ) ) { aceredis_add_persistent_groups( array( 'my_group' ) ); }`
+
+`aceredis_add_write_through_groups()` does the same for groups whose writes must reach Redis from signed-in and editing requests too. Both exist only while this plugin's object-cache.php is the object cache, so keep the `function_exists()` check.
+
 == Changelog ==
+
+= 0.10.5 =
+* New WP-CLI commands: `status`, `flush`, `purge`, `warm`, `dropin`, `enable`, `disable` and `settings export|import`. See the FAQ.
+* Settings can be exported to a JSON file and imported on another site, from the Diagnostics tab or WP-CLI. The password is left out unless asked for.
+* Site Health tests for the Redis connection, the drop-ins, OPcache and waiting invalidations, plus the plugin's settings on the Info tab.
+* `aceredis_add_persistent_groups()` and `aceredis_add_write_through_groups()` let a plugin or mu-plugin keep its own object cache groups in Redis.
+* On PHP 8.2 and later the Redis password is kept out of error stack traces.
+* The changelog, comments and tests no longer point at particular sites.
 
 = 0.10.4 =
 * The cache can only be switched on once Redis answers. Saving with the cache enabled, or with a new host, port, password or TLS setting, tests the connection first; if it fails the previous settings stay and the message says what failed. `ACEREDIS_SKIP_CONNECTION_TEST` skips the test.

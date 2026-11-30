@@ -1805,6 +1805,27 @@ if (!class_exists('WP_Object_Cache')) {
             return true;
         }
 
+        /**
+         * Flush this site's object cache from any kind of request. WP-CLI and wp-admin requests
+         * do not connect to Redis on their own, so flush() does nothing there; this connects
+         * first. One INCR of the site's generation, never another site's keys.
+         *
+         * @return bool False when Redis could not be reached.
+         */
+        public function flush_site() {
+            $this->reset_runtime();
+            if (!extension_loaded('redis')) { return false; }
+            if (!$this->ensure_redis()) { $this->note_missed_write(); return false; }
+            if ($this->bump_generation()) { return true; }
+            try {
+                $this->scan_and_unlink($this->namespace . '*');
+                return true;
+            } catch (\Throwable $e) {
+                $this->note_missed_write();
+                return false;
+            }
+        }
+
         /** @var bool|null Whether the server knows UNLINK (Redis 4+); probed once per process. */
         protected static $supports_unlink = null;
 
@@ -2085,6 +2106,33 @@ if (!class_exists('WP_Object_Cache')) {
         public function add_global_groups($groups) {
             foreach ((array)$groups as $g) { if (!in_array($g, $this->global_groups, true)) { $this->global_groups[] = $g; } }
         }
+        /**
+         * Keep more groups in Redis. For site code that loads after the object cache starts
+         * (a plugin or mu-plugin): the aceredis_oc_persistent_groups filter runs in the
+         * constructor, before any plugin can add to it.
+         *
+         * @param string|string[] $groups
+         */
+        public function add_persistent_groups($groups) {
+            foreach ((array) $groups as $g) {
+                if (is_string($g) && $g !== '' && !in_array($g, (array) $this->persistent_groups, true)) { $this->persistent_groups[] = $g; }
+            }
+            return true;
+        }
+
+        /**
+         * Groups whose writes still reach Redis on requests that otherwise bypass it (signed-in
+         * and editing requests), so guests never read a copy an editor has since changed.
+         *
+         * @param string|string[] $groups
+         */
+        public function add_write_through_groups($groups) {
+            foreach ((array) $groups as $g) {
+                if (is_string($g) && $g !== '' && !in_array($g, $this->write_through_groups, true)) { $this->write_through_groups[] = $g; }
+            }
+            return true;
+        }
+
         public function add_non_persistent_groups($groups) {
             foreach ((array)$groups as $g) { if (!in_array($g, $this->non_persistent_groups, true)) { $this->non_persistent_groups[] = $g; } }
         }
@@ -2172,6 +2220,10 @@ function wp_cache_incr($key, $offset = 1, $group = '') { global $wp_object_cache
 function wp_cache_decr($key, $offset = 1, $group = '') { global $wp_object_cache; return $wp_object_cache->decr($key, $offset, $group); }
 function wp_cache_add_global_groups($groups) { global $wp_object_cache; return $wp_object_cache->add_global_groups($groups); }
 function wp_cache_add_non_persistent_groups($groups) { global $wp_object_cache; return $wp_object_cache->add_non_persistent_groups($groups); }
+// Not part of WordPress's object cache API, so named for this plugin. Guard calls with
+// function_exists(): they only exist while this drop-in is the object cache.
+function aceredis_add_persistent_groups($groups) { global $wp_object_cache; return $wp_object_cache && method_exists($wp_object_cache, 'add_persistent_groups') ? $wp_object_cache->add_persistent_groups($groups) : false; }
+function aceredis_add_write_through_groups($groups) { global $wp_object_cache; return $wp_object_cache && method_exists($wp_object_cache, 'add_write_through_groups') ? $wp_object_cache->add_write_through_groups($groups) : false; }
 function wp_cache_switch_to_blog($blog_id) { global $wp_object_cache; return $wp_object_cache->switch_to_blog($blog_id); }
 function wp_cache_close() { global $wp_object_cache; return $wp_object_cache && method_exists($wp_object_cache, 'close') ? $wp_object_cache->close() : false; }
 function wp_cache_reset() { global $wp_object_cache; return $wp_object_cache && method_exists($wp_object_cache, 'reset') ? $wp_object_cache->reset() : false; }

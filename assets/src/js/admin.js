@@ -529,6 +529,64 @@ import { settingsSaveError } from './components/settings-save-error.js';
                 e.preventDefault();
                 this.testWriteRead();
             });
+
+            this.initSettingsPorting();
+        }
+
+        // Export the settings as a JSON file and import one back.
+        initSettingsPorting() {
+            const $result = $('#ace-redis-settings-port-result');
+            const say = (text) => $result.text(text);
+
+            $('#ace-redis-settings-export').on('click', (e) => {
+                e.preventDefault();
+                const withPassword = $('#ace-redis-settings-export-password').is(':checked') ? '1' : '';
+                $.ajax({
+                    url: aceredis_admin.rest_url + 'ace-redis-cache/v1/settings/export',
+                    type: 'GET',
+                    data: withPassword ? { with_password: withPassword } : {},
+                    beforeSend: (xhr) => xhr.setRequestHeader('X-WP-Nonce', aceredis_admin.rest_nonce),
+                    success: (response) => {
+                        if (!response || response.success !== true) {
+                            say('Export failed.');
+                            return;
+                        }
+                        const blob = new Blob([JSON.stringify(response.data, null, 2) + '\n'], { type: 'application/json' });
+                        const link = document.createElement('a');
+                        link.href = URL.createObjectURL(blob);
+                        link.download = 'ace-redis-cache-settings.json';
+                        document.body.appendChild(link);
+                        link.click();
+                        link.remove();
+                        URL.revokeObjectURL(link.href);
+                        say(withPassword ? 'Settings exported, with the password.' : 'Settings exported, without the password.');
+                    },
+                    error: () => say('Export failed.')
+                });
+            });
+
+            $('#ace-redis-settings-import').on('click', (e) => {
+                e.preventDefault();
+                const input = document.getElementById('ace-redis-settings-import-file');
+                const file = input && input.files ? input.files[0] : null;
+                if (!file) {
+                    say('Choose a settings export file first.');
+                    return;
+                }
+                const reader = new FileReader();
+                reader.onerror = () => say('That file could not be read.');
+                reader.onload = () => {
+                    $.ajax({
+                        url: aceredis_admin.rest_url + 'ace-redis-cache/v1/settings/import',
+                        type: 'POST',
+                        data: { export: String(reader.result || ''), nonce: aceredis_admin.nonce },
+                        beforeSend: (xhr) => xhr.setRequestHeader('X-WP-Nonce', aceredis_admin.rest_nonce),
+                        success: (response) => say(response && response.success === true && response.data ? response.data.message : 'Import failed.'),
+                        error: (xhr) => say(xhr && xhr.responseJSON && xhr.responseJSON.message ? xhr.responseJSON.message : 'Import failed.')
+                    });
+                };
+                reader.readAsText(file);
+            });
         }
 
         // Test Redis connection

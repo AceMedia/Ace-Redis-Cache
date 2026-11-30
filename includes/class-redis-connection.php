@@ -39,7 +39,10 @@ class RedisConnection {
      *
      * @param array $settings Redis connection settings
      */
-    public function __construct($settings) {
+    public function __construct(
+        #[\SensitiveParameter]
+        $settings
+    ) {
         $this->settings = $settings;
     }
     
@@ -268,7 +271,10 @@ class RedisConnection {
      * @param array $settings host, port, password, enable_tls.
      * @return array{ok:bool,reason:string,message:string}
      */
-    public static function probe(array $settings) {
+    public static function probe(
+        #[\SensitiveParameter]
+        array $settings
+    ) {
         $host = (string) ($settings['host'] ?? '127.0.0.1');
         $port = (int) ($settings['port'] ?? 6379);
         $password = (string) ($settings['password'] ?? '');

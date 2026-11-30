@@ -1044,6 +1044,20 @@ location ~* \.(css|js|png|jpg|jpeg|gif|webp|avif|svg|ico|woff|woff2|ttf|eot|otf|
                         <p>Click "Run Diagnostics" to generate a comprehensive system report.</p>
                     </div>
                 </div>
+
+                <h3><?php esc_html_e('Export and Import Settings', 'ace-redis-cache'); ?></h3>
+                <div class="diagnostics-panel">
+                    <p class="description"><?php esc_html_e('Copy a known good configuration to another site. The Redis password is left out of the file unless you tick the box. An import that would switch the cache on tests the connection first.', 'ace-redis-cache'); ?></p>
+                    <p>
+                        <button type="button" id="ace-redis-settings-export" class="button"><?php esc_html_e('Export settings', 'ace-redis-cache'); ?></button>
+                        <label style="margin-left:8px;"><input type="checkbox" id="ace-redis-settings-export-password" /> <?php esc_html_e('Include the password', 'ace-redis-cache'); ?></label>
+                    </p>
+                    <p>
+                        <input type="file" id="ace-redis-settings-import-file" accept="application/json,.json" />
+                        <button type="button" id="ace-redis-settings-import" class="button"><?php esc_html_e('Import settings', 'ace-redis-cache'); ?></button>
+                    </p>
+                    <p id="ace-redis-settings-port-result" role="status" aria-live="polite"></p>
+                </div>
                 
                 <h3>Performance Metrics 
                     <button type="button" id="refresh-metrics-btn" class="button button-small" title="Refresh metrics now">🔄</button>

@@ -4,7 +4,7 @@ namespace AceMedia\RedisCache;
 if (!defined('ABSPATH')) { exit; }
 
 /**
- * WP-CLI commands for autoload inspection & trimming.
+ * WP-CLI commands: status, flush, purge, warm, drop-ins, settings, autoload and block cache.
  */
 class Admin_CLI {
     public static function register() {
@@ -12,7 +12,356 @@ class Admin_CLI {
             \WP_CLI::add_command('aceredis autoload-top', [__CLASS__, 'cmd_top']);
             \WP_CLI::add_command('aceredis trim-autoload', [__CLASS__, 'cmd_trim']);
             \WP_CLI::add_command('aceredis block-cache', [__CLASS__, 'cmd_block_cache']);
+            \WP_CLI::add_command('aceredis status', [__CLASS__, 'cmd_status']);
+            \WP_CLI::add_command('aceredis flush', [__CLASS__, 'cmd_flush']);
+            \WP_CLI::add_command('aceredis purge', [__CLASS__, 'cmd_purge']);
+            \WP_CLI::add_command('aceredis warm', [__CLASS__, 'cmd_warm']);
+            \WP_CLI::add_command('aceredis dropin', [__CLASS__, 'cmd_dropin']);
+            \WP_CLI::add_command('aceredis enable', [__CLASS__, 'cmd_enable']);
+            \WP_CLI::add_command('aceredis disable', [__CLASS__, 'cmd_disable']);
+            \WP_CLI::add_command('aceredis settings', [__CLASS__, 'cmd_settings']);
         }
+    }
+
+    private static function yes_no($value) {
+        return $value ? 'yes' : 'no';
+    }
+
+    /** The running plugin, or stop with a clear message. */
+    private static function plugin() {
+        $plugin = function_exists('aceredis_cache') ? aceredis_cache() : null;
+        if (!$plugin) {
+            \WP_CLI::error('Ace Redis Cache is not loaded.');
+        }
+        return $plugin;
+    }
+
+    /**
+     * Show whether the cache is on, whether Redis answers and the state of the drop-ins.
+     *
+     * ## OPTIONS
+     *
+     * [--format=<format>]
+     * : table or json.
+     * ---
+     * default: table
+     * options:
+     *   - table
+     *   - json
+     * ---
+     *
+     * ## EXAMPLES
+     *
+     *     wp aceredis status
+     *     wp aceredis status --format=json
+     */
+    public static function cmd_status($args, $assoc) {
+        $s = Status::summary();
+        if (($assoc['format'] ?? 'table') === 'json') {
+            \WP_CLI::line(wp_json_encode($s));
+        } else {
+            $rows = [
+                ['item' => 'Plugin version', 'value' => $s['version']],
+                ['item' => 'PHP', 'value' => $s['php']],
+                ['item' => 'PHP Redis extension', 'value' => $s['extension'] !== '' ? $s['extension'] : 'not installed'],
+                ['item' => 'Off switch (ACEREDIS_DISABLED)', 'value' => self::yes_no($s['off_switch'])],
+                ['item' => 'Cache enabled', 'value' => self::yes_no($s['enabled'])],
+                ['item' => 'Page cache', 'value' => self::yes_no($s['page_cache'])],
+                ['item' => 'Object cache', 'value' => self::yes_no($s['object_cache'])],
+                ['item' => 'Transient cache', 'value' => self::yes_no($s['transient_cache'])],
+                ['item' => 'Block cache', 'value' => self::yes_no($s['block_cache'])],
+                ['item' => 'WP_CACHE', 'value' => self::yes_no($s['wp_cache'])],
+                ['item' => 'Early serve', 'value' => self::yes_no($s['early_serve'])],
+                ['item' => 'Redis', 'value' => $s['redis']['ok'] ? sprintf('answering at %s:%d (%s ms)', $s['host'], $s['port'], $s['redis']['ms']) : ('not connected: ' . ($s['redis']['message'] !== '' ? $s['redis']['message'] : $s['redis']['reason']))],
+            ];
+            foreach ($s['dropins'] as $d) {
+                $state = !$d['installed'] ? 'not installed' : (!$d['ours'] ? 'belongs to something else' : ($d['current'] ? 'installed, current' : 'installed, out of date'));
+                $rows[] = ['item' => $d['file'], 'value' => $state . ($d['active'] ? ', active' : '') . ($d['wanted'] && !$d['installed'] ? ' (settings ask for it)' : '')];
+            }
+            $rows[] = ['item' => 'Missed invalidations waiting', 'value' => $s['outage_markers'] ? implode(', ', $s['outage_markers']) : 'none'];
+            if ($s['opcache']) {
+                $rows[] = ['item' => 'OPcache', 'value' => sprintf('%s%% free, %s%% wasted, %d scripts, hit rate %s%%', $s['opcache']['memory_free_percent'], $s['opcache']['memory_wasted_percent'], $s['opcache']['cached_scripts'], $s['opcache']['hit_rate'])];
+            }
+            \WP_CLI\Utils\format_items('table', $rows, ['item', 'value']);
+        }
+        // A cache that is switched on but has nothing behind it is a failure for scripts.
+        if ($s['enabled'] && !$s['off_switch'] && !$s['redis']['ok']) {
+            \WP_CLI::halt(1);
+        }
+    }
+
+    /**
+     * Flush this site's cached data. With no option, everything.
+     *
+     * ## OPTIONS
+     *
+     * [--pages]
+     * : Cached pages.
+     *
+     * [--objects]
+     * : The object cache (and transients kept in it).
+     *
+     * [--blocks]
+     * : The block HTML cache.
+     *
+     * ## EXAMPLES
+     *
+     *     wp aceredis flush
+     *     wp aceredis flush --pages
+     */
+    public static function cmd_flush($args, $assoc) {
+        $plugin = self::plugin();
+        $all = empty($assoc['pages']) && empty($assoc['objects']) && empty($assoc['blocks']);
+        $manager = $plugin->get_cache_manager();
+        $failed = [];
+        $done = [];
+        if ($all || !empty($assoc['pages'])) {
+            if ($manager && $manager->flush_site_pages_after_outage()) {
+                do_action('aceredis_cache_cleared', 'pages');
+                $done[] = 'pages';
+            } else {
+                $failed[] = 'pages';
+            }
+        } elseif (!empty($assoc['blocks'])) {
+            $blocks = BlockCache::instance();
+            if ($blocks && $blocks->flush(true)) {
+                $blocks->on_shutdown();
+                $done[] = 'blocks';
+            } else {
+                $failed[] = 'blocks';
+            }
+        }
+        if ($all || !empty($assoc['objects'])) {
+            global $wp_object_cache;
+            if (is_object($wp_object_cache) && method_exists($wp_object_cache, 'flush_site')) {
+                $wp_object_cache->flush_site() ? $done[] = 'objects' : $failed[] = 'objects';
+            } elseif ($all) {
+                \WP_CLI::log('Object cache: the drop-in is not installed, nothing to flush.');
+            } else {
+                $failed[] = 'objects';
+            }
+        }
+        if ($done) {
+            \WP_CLI::log('Flushed: ' . implode(', ', $done) . '.');
+        }
+        if ($failed) {
+            \WP_CLI::error('Could not flush: ' . implode(', ', $failed) . '. Is the cache enabled and Redis reachable?');
+        }
+        \WP_CLI::success('Done.');
+    }
+
+    /**
+     * Delete the stored copies of one or more pages.
+     *
+     * ## OPTIONS
+     *
+     * <url>...
+     * : Full URLs or paths on this site.
+     *
+     * ## EXAMPLES
+     *
+     *     wp aceredis purge https://example.com/news/ /about/
+     */
+    public static function cmd_purge($args, $assoc) {
+        $plugin = self::plugin();
+        if (!$plugin->get_cache_manager()) {
+            \WP_CLI::error('The cache is not running (switched off, or Redis is unreachable).');
+        }
+        $total = 0;
+        foreach ($args as $url) {
+            $deleted = (int) $plugin->purge_url($url);
+            $total += $deleted;
+            \WP_CLI::log(sprintf('%s: %d keys removed', $url, $deleted));
+        }
+        \WP_CLI::success(sprintf('%d keys removed for %d URLs.', $total, count($args)));
+    }
+
+    /**
+     * Refresh pages in place: each stored copy is kept until its replacement is ready.
+     *
+     * ## OPTIONS
+     *
+     * [<url>...]
+     * : Full URLs on this site. With none, the home page.
+     *
+     * [--mark-only]
+     * : Only mark the pages stale; they refresh when next visited.
+     *
+     * ## EXAMPLES
+     *
+     *     wp aceredis warm
+     *     wp aceredis warm https://example.com/news/ https://example.com/sport/
+     */
+    public static function cmd_warm($args, $assoc) {
+        $plugin = self::plugin();
+        $urls = $args ? array_values($args) : [home_url('/')];
+        $queued = $plugin->refresh_urls($urls, empty($assoc['mark-only']));
+        if ($queued === false) {
+            \WP_CLI::error('The page cache is not running here.');
+        }
+        \WP_CLI::success(sprintf('%d refreshes queued for %d URLs.', (int) $queued, count($urls)));
+    }
+
+    /**
+     * Manage the plugin's own drop-ins. Never touches one that belongs to something else.
+     *
+     * ## OPTIONS
+     *
+     * <action>
+     * : status, install or remove.
+     *
+     * [<which>]
+     * : object, advanced or all.
+     * ---
+     * default: all
+     * ---
+     *
+     * [--format=<format>]
+     * : For status: table or json.
+     * ---
+     * default: table
+     * ---
+     *
+     * ## EXAMPLES
+     *
+     *     wp aceredis dropin status
+     *     wp aceredis dropin install object
+     *     wp aceredis dropin remove all
+     */
+    public static function cmd_dropin($args, $assoc) {
+        $action = $args[0] ?? 'status';
+        $which = $args[1] ?? 'all';
+        $settings = (array) SettingsStore::get_settings([]);
+        $defs = Status::dropin_definitions($settings);
+        if ($which !== 'all' && !isset($defs[$which])) {
+            \WP_CLI::error('Say which drop-in: object, advanced or all.');
+        }
+        if ($action === 'status') {
+            $rows = [];
+            foreach (Status::dropins($settings) as $type => $d) {
+                $rows[] = ['dropin' => $type, 'file' => $d['file'], 'installed' => self::yes_no($d['installed']), 'ours' => self::yes_no($d['ours']), 'current' => self::yes_no($d['current']), 'active' => self::yes_no($d['active']), 'wanted' => self::yes_no($d['wanted'])];
+            }
+            \WP_CLI\Utils\format_items(($assoc['format'] ?? 'table') === 'json' ? 'json' : 'table', $rows, ['dropin', 'file', 'installed', 'ours', 'current', 'active', 'wanted']);
+            return;
+        }
+        if ($action !== 'install' && $action !== 'remove') {
+            \WP_CLI::error('Action must be status, install or remove.');
+        }
+        $failed = false;
+        foreach ($defs as $type => $def) {
+            if ($which !== 'all' && $which !== $type) {
+                continue;
+            }
+            $ok = DropinManager::manage(ACEREDIS_CACHE_PLUGIN_PATH . 'assets/dropins/' . $def['file'], WP_CONTENT_DIR . '/' . $def['file'], $def['signature'], $action === 'install');
+            if ($ok) {
+                \WP_CLI::log(sprintf('%s: %s.', $def['file'], $action === 'install' ? 'installed' : 'removed'));
+            } else {
+                $failed = true;
+                \WP_CLI::warning(sprintf('%s: left alone. It belongs to something else, is a symlink, or wp-content is not writable.', $def['file']));
+            }
+        }
+        if ($failed) {
+            \WP_CLI::halt(1);
+        }
+        \WP_CLI::success('Done.');
+    }
+
+    /**
+     * Switch the cache on. Redis has to answer first.
+     *
+     * ## OPTIONS
+     *
+     * [--skip-test]
+     * : Do not test the connection (for hosts where the command line cannot reach Redis).
+     */
+    public static function cmd_enable($args, $assoc) {
+        $settings = (array) SettingsStore::get_settings([]);
+        if (!empty($settings['enabled'])) {
+            \WP_CLI::success('The cache is already on.');
+            return;
+        }
+        $new = $settings;
+        $new['enabled'] = 1;
+        if (empty($assoc['skip-test'])) {
+            $blocked = RedisConnection::save_blocked_by($settings, $new);
+            if ($blocked !== null) {
+                \WP_CLI::error($blocked['message'] . ' Nothing was changed.');
+            }
+        }
+        SettingsStore::update_settings($new);
+        \WP_CLI::success('The cache is on.');
+    }
+
+    /**
+     * Switch the cache off. Settings and drop-ins are kept.
+     */
+    public static function cmd_disable($args, $assoc) {
+        $settings = (array) SettingsStore::get_settings([]);
+        if (empty($settings['enabled'])) {
+            \WP_CLI::success('The cache is already off.');
+            return;
+        }
+        $settings['enabled'] = 0;
+        SettingsStore::update_settings($settings);
+        \WP_CLI::success('The cache is off.');
+    }
+
+    /**
+     * Export the settings to a JSON file, or import one.
+     *
+     * ## OPTIONS
+     *
+     * <action>
+     * : export or import.
+     *
+     * [<file>]
+     * : File to write or read. Export prints to the screen without one.
+     *
+     * [--with-password]
+     * : Include the Redis password in an export.
+     *
+     * [--dry-run]
+     * : For import: say what would change and stop.
+     *
+     * ## EXAMPLES
+     *
+     *     wp aceredis settings export arc-settings.json
+     *     wp aceredis settings import arc-settings.json --dry-run
+     */
+    public static function cmd_settings($args, $assoc) {
+        $action = $args[0] ?? '';
+        $file = $args[1] ?? '';
+        if ($action === 'export') {
+            $json = wp_json_encode(SettingsPorter::export(!empty($assoc['with-password'])), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
+            if ($file === '') {
+                \WP_CLI::line($json);
+                return;
+            }
+            if (file_put_contents($file, $json . "\n") === false) { // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- A file the person running the command named, on the command line.
+                \WP_CLI::error('Could not write ' . $file);
+            }
+            \WP_CLI::success('Settings written to ' . $file . (empty($assoc['with-password']) ? ' (without the password).' : '.'));
+            return;
+        }
+        if ($action !== 'import' || $file === '') {
+            \WP_CLI::error('Usage: wp aceredis settings export [<file>] or wp aceredis settings import <file>');
+        }
+        if (!is_readable($file)) {
+            \WP_CLI::error('Cannot read ' . $file);
+        }
+        $data = SettingsPorter::decode((string) file_get_contents($file)); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- A local file named on the command line.
+        if (is_wp_error($data)) {
+            \WP_CLI::error($data->get_error_message());
+        }
+        $result = !empty($assoc['dry-run']) ? SettingsPorter::prepare($data) : SettingsPorter::import($data);
+        if (is_wp_error($result)) {
+            \WP_CLI::error($result->get_error_message());
+        }
+        if ($result['ignored']) {
+            \WP_CLI::warning('Not recognised, ignored: ' . implode(', ', $result['ignored']));
+        }
+        \WP_CLI::log($result['changed'] ? 'Changed: ' . implode(', ', $result['changed']) : 'Nothing to change.');
+        \WP_CLI::success(!empty($assoc['dry-run']) ? 'Dry run, nothing stored.' : 'Settings imported.');
     }
 
     /**

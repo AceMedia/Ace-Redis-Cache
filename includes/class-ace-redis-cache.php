@@ -422,6 +422,7 @@ class AceRedisCache {
      * Setup WordPress hooks
      */
     private function setup_hooks() {
+        SiteHealth::boot();
         if ($this->switched_off) {
             // Off switch: the settings screen and its notices, nothing else.
             add_action('admin_notices', [$this, 'show_switched_off_notice']);

@@ -1383,7 +1383,7 @@ class AceRedisCache {
             return;
         }
         // "Never cache this response" (WooCommerce basket/checkout/account, Jetpack subscribers,
-        // live-odds pages): neither serve a stored copy nor store this one, and drop any copy stored
+        // live pricing pages): neither serve a stored copy nor store this one, and drop any copy stored
         // before the page said so (once an hour per path). WooCommerce defines it on 'wp', before this.
         if (defined('DONOTCACHEPAGE') && DONOTCACHEPAGE) {
             $this->send_cache_status('BYPASS', 'donotcachepage');
@@ -1526,7 +1526,7 @@ class AceRedisCache {
             $skip_cache_reason = null;
             if ($is_ip) { $skip_cache_reason = 'ip_host'; }
             // The standard "never cache this response" signal: WooCommerce sets it on the basket,
-            // checkout and account pages, Jetpack for subscribers, plugins on live-odds or blocked
+            // checkout and account pages, Jetpack for subscribers, plugins on live pricing or blocked
             // responses. It was not honoured here, so a guest's (empty) basket was stored and served.
             $do_not_cache = defined('DONOTCACHEPAGE') && DONOTCACHEPAGE;
             if ($do_not_cache) { $skip_cache_reason = 'donotcachepage'; }

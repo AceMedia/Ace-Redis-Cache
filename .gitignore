@@ -33,3 +33,8 @@ phpunit.xml
 .env.development.local
 .env.test.local
 .env.production.local
+
+# Local agent notes: never part of the public repository
+/.codex
+/.claude/
+CLAUDE.local.md

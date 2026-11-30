@@ -431,7 +431,7 @@ try {
         $emit('MISS uninspectable');
         return;
     }
-    // Blocks the site keeps live (a bet ticker in the header, say) are stored as
+    // Blocks the site keeps live (a live scores ticker in the header, say) are stored as
     // placeholders, and WordPress fills each one from its short-lived microcache copy
     // when there is one. That paste is all a hit needed WordPress for, so it is done
     // here: when every placeholder on the page has a microcache copy, the page is

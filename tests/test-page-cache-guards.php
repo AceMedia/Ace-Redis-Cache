@@ -82,8 +82,8 @@ $shell = function ($main_inner) {
         . '</body></html>';
 };
 
-$populated = $shell('<article><h1>Tramlines Fringe 2026</h1><p>'
-    . str_repeat('The city has a fringe programme running the length of the weekend, across venues in Kelham Island and the city centre. ', 8)
+$populated = $shell('<article><h1>Summer Fringe Festival</h1><p>'
+    . str_repeat('The city has a fringe programme running the length of the weekend, across venues in the old town and the city centre. ', 8)
     . '</p></article>');
 
 $empty_main = $shell('<div class="ace-shell__loading" aria-busy="true"></div>'

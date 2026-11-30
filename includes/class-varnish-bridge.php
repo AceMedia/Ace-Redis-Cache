@@ -3,7 +3,7 @@
  * Varnish bridge: when the page cache is invalidated, ban the same pages in a
  * Varnish sitting in front of the site, so the two layers never disagree.
  *
- * Auto-detects Varnish on 127.0.0.1:6081 (CloudPanel's default). Sites not
+ * Auto-detects Varnish on 127.0.0.1:6081 (a common control panel default). Sites not
  * behind Varnish are unaffected: a ban for a host Varnish never cached is a no-op.
  *
  * Config (wp-config.php):

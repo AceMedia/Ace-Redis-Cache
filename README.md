@@ -13,7 +13,7 @@ No paid tier, no upsell. It is my way of giving back.
 <a href="https://github.com/AceMedia/Ace-Redis-Cache/wiki/Requirements-and-hosting"><img alt="Redis or Valkey required" src="https://img.shields.io/badge/Redis%20or%20Valkey-required-f39510?style=flat-square&labelColor=1b1d1e"></a>
 <a href="LICENSE"><img alt="Licence GPLv2 or later" src="https://img.shields.io/badge/licence-GPLv2%2B-f39510?style=flat-square&labelColor=1b1d1e"></a>
 
-**[Install](https://github.com/AceMedia/Ace-Redis-Cache/wiki/Installation)** · **[Manual](https://github.com/AceMedia/Ace-Redis-Cache/wiki)** · **[Troubleshooting](https://github.com/AceMedia/Ace-Redis-Cache/wiki/Troubleshooting)** · **[FAQ](https://github.com/AceMedia/Ace-Redis-Cache/wiki/FAQ)**
+**[Install](https://github.com/AceMedia/Ace-Redis-Cache/wiki/Installation)** · **[Manual](https://github.com/AceMedia/Ace-Redis-Cache/wiki)** · **[Troubleshooting](https://github.com/AceMedia/Ace-Redis-Cache/wiki/Troubleshooting)** · **[FAQ](https://github.com/AceMedia/Ace-Redis-Cache/wiki/FAQ)** · **[Website](https://arc.acemedia.ninja/)**
 
 </div>
 
@@ -21,7 +21,7 @@ No paid tier, no upsell. It is my way of giving back.
 
 I wrote Ace Redis Cache for the sites I run, and I maintain it myself. It keeps finished pages and WordPress's object cache in Redis, answers cached pages before WordPress has even loaded, and refreshes pages in the background when content changes, so visitors are never queued behind a rebuild.
 
-Everything is in the free plugin. There is no licence key, no account and no telemetry.
+Everything is in the free plugin. There is no premium version, no licence key and no feature held back. No account and no telemetry either.
 
 ## One plugin, two caches, three ways a page comes back
 
@@ -69,7 +69,7 @@ Ace Redis Cache has been in production for four years. It runs across client sit
 |---|---|
 | PHP | 7.4 or later. Tested up to PHP 8.6. |
 | WordPress | 5.0 or later for the object and transient caches. The page cache and HTML minification need WordPress 6.9 or later. The block cache needs 6.5 or later. |
-| PHP Redis extension | `phpredis` (`ext-redis`). Install it before you enable the cache: the plugin shows a notice while it is missing, and must not be switched on without it. |
+| PHP Redis extension | `phpredis` (`ext-redis`). Without it the plugin shows a notice and serves every request uncached, and the cache cannot be switched on until a connection test passes. |
 | A Redis server | Redis or Valkey that your web server can reach: on the same machine, on your network, or a managed service such as Amazon ElastiCache. TLS and cluster-mode endpoints are supported. |
 | Optional | PHP's Brotli or zlib extension, if you want stored pages compressed. |
 

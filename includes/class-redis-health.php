@@ -432,12 +432,12 @@ class RedisHealth {
      */
     public static function object_cache_request_stats() {
         $out = ['available' => false, 'scope' => 'request', 'hits' => 0, 'misses' => 0, 'ratio' => null, 'message' => ''];
-        if (!function_exists('wp_cache_get_runtime_stats')) {
+        if (!function_exists('aceredis_oc_get_runtime_stats')) {
             $out['message'] = __('The object cache drop-in is not in use, so there are no object cache figures.', 'ace-redis-cache');
             return $out;
         }
         try {
-            $stats = wp_cache_get_runtime_stats();
+            $stats = aceredis_oc_get_runtime_stats();
         } catch (\Throwable $t) {
             $stats = [];
         }

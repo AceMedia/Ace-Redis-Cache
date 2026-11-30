@@ -4,7 +4,7 @@ Tags: cache, redis, performance, object cache, page cache
 Requires at least: 5.0
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 0.10.6
+Stable tag: 0.10.7
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -147,6 +147,12 @@ Only if you ask it to. In the Cloudflare section of the Caching tab, switch the 
 On WordPress 6.9 and later the plugin registers four abilities: check the cache status, flush the cache, purge pages and refresh pages in place. Only users who can manage the plugin's settings can run them. They are not offered to AI agents unless you turn that on by adding `add_filter( 'aceredis_abilities_expose_to_agents', '__return_true' );` to your site. Even then each request must come from a user with permission to manage the cache, and the Redis host and port are never included in the status report.
 
 == Changelog ==
+
+= 0.10.7 =
+* Code review pass for the WordPress.org plugin checks: every place the plugin reads the request is either sanitised or carries a note saying why it is read as it is, and the page cache drop-in no longer leaves its working variables behind as globals. No change to what is cached or how.
+* The background refresh queue only ever takes this site's own address, so a request arriving under another host name cannot add that name to it.
+* The slow request log strips control characters from the values it records.
+* On a page the drop-in passes on to WordPress, its Redis connection is closed straight away instead of staying open for the rest of the request.
 
 = 0.10.6 =
 * A page is now stored the first time it is viewed, so the second view is a hit. Before, with the transient cache off, a page was only stored on its second view. Return true from the `aceredis_enable_first_pass_skip` filter for the old behaviour.

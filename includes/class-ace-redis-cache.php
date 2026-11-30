@@ -336,8 +336,8 @@ class AceRedisCache {
     private function init_components() {
         // Skip Redis initialization during plugin activation to prevent timeouts
         if (defined('WP_ADMIN') && (
-            (isset($_GET['action']) && $_GET['action'] === 'activate') ||
-            (isset($_POST['action']) && $_POST['action'] === 'activate-selected') ||
+            (isset($_GET['action']) && $_GET['action'] === 'activate') || // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only check for the plugin activation request, whose nonce WordPress core verifies itself; nothing is changed here.
+            (isset($_POST['action']) && $_POST['action'] === 'activate-selected') || // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Read-only check for the plugin activation request, whose nonce WordPress core verifies itself; nothing is changed here.
             (function_exists('is_plugin_activation') && is_plugin_activation())
         )) {
             return;
@@ -362,6 +362,7 @@ class AceRedisCache {
         }
         
         // Add timeout protection for Redis connection
+        // phpcs:ignore Squiz.PHP.DiscouragedFunctions.Discouraged -- Caps the time spent setting up the Redis connection so a slow server cannot hold up the request.
         set_time_limit(10); // Limit initialization to 10 seconds
         
         try {
@@ -379,7 +380,7 @@ class AceRedisCache {
         }
         
         // Reset time limit
-        set_time_limit(0);
+        set_time_limit(0); // phpcs:ignore Squiz.PHP.DiscouragedFunctions.Discouraged -- The cap above only covers setting up the Redis connection; this lifts it again so the request's own work is not cut short.
         
         // REST API handlers (always available for API endpoints, even if Redis fails)
         $this->api_handler = new \AceMedia\RedisCache\API_Handler($this->cache_manager, $this->redis_connection, $this->settings);
@@ -964,7 +965,7 @@ class AceRedisCache {
         if (!\is_user_logged_in() || \is_admin() || \wp_doing_ajax() || $this->is_rest_request() || (defined('DOING_CRON') && DOING_CRON) || (defined('WP_CLI') && WP_CLI)) {
             return null;
         }
-        $uri = (string) ($_SERVER['REQUEST_URI'] ?? '');
+        $uri = (string) ($_SERVER['REQUEST_URI'] ?? ''); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Read raw on purpose: only tested to decide whether this page view may be cached, and the drop-in makes the same test on the raw request before WordPress loads; never stored or output.
         if ($this->is_woocommerce_uncacheable_request($uri, (string) wp_parse_url($uri, PHP_URL_PATH))) {
             return null;
         }
@@ -1060,7 +1061,7 @@ class AceRedisCache {
     private function is_crawler_bypass_request($path) {
         $rule = $this->crawler_bypass_rule();
         if ($rule['agents'] === '' || !$rule['paths']) { return false; }
-        $ua = (string) ($_SERVER['HTTP_USER_AGENT'] ?? '');
+        $ua = (string) ($_SERVER['HTTP_USER_AGENT'] ?? ''); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Read raw on purpose: only tested to decide whether this page view may be cached, and the drop-in makes the same test on the raw request before WordPress loads; never stored or output.
         if ($ua === '' || @preg_match('~' . str_replace('~', '\\~', $rule['agents']) . '~i', $ua) !== 1) { return false; }
         $req = '/' . trim((string) $path, '/');
         foreach ($rule['paths'] as $bp) {
@@ -1070,7 +1071,7 @@ class AceRedisCache {
     }
 
     private function should_cache_request() {
-        $request_uri = $_SERVER['REQUEST_URI'] ?? '';
+        $request_uri = $_SERVER['REQUEST_URI'] ?? ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Read raw on purpose: only tested to decide whether this page view may be cached, and the drop-in makes the same test on the raw request before WordPress loads; never stored or output.
         $path = (string) wp_parse_url($request_uri, PHP_URL_PATH);
 
         // Never cache core auth/admin/system endpoints.
@@ -1116,7 +1117,7 @@ class AceRedisCache {
         
         // Don't cache POST requests. Guard the superglobal: under CLI (the flock'd wp-cron.php) there is no
         // REQUEST_METHOD, and the unguarded access threw a PHP Warning every run — enough to bloat error_log.
-        if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET') {
+        if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET') { // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Read raw on purpose: only tested to decide whether this page view may be cached, and the drop-in makes the same test on the raw request before WordPress loads; never stored or output.
             $this->bypass_reason = 'method';
             return false;
         }
@@ -1149,7 +1150,7 @@ class AceRedisCache {
      * In this mode the plugin should not add page/object/transient cache behavior.
      */
     private function is_request_cache_dev_mode() {
-        $request_uri = $_SERVER['REQUEST_URI'] ?? '';
+        $request_uri = $_SERVER['REQUEST_URI'] ?? ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Read raw on purpose: only tested to decide whether this page view may be cached, and the drop-in makes the same test on the raw request before WordPress loads; never stored or output.
         $path = (string) wp_parse_url($request_uri, PHP_URL_PATH);
 
         if (is_admin() || wp_doing_ajax() || $this->is_rest_request()) {
@@ -1167,7 +1168,7 @@ class AceRedisCache {
      * Detect WooCommerce request patterns that must never be page-cached.
      */
     private function is_woocommerce_uncacheable_request($request_uri, $path) {
-        $rest_route = isset($_GET['rest_route']) && is_string($_GET['rest_route']) ? sanitize_text_field(wp_unslash($_GET['rest_route'])) : '';
+        $rest_route = isset($_GET['rest_route']) && is_string($_GET['rest_route']) ? sanitize_text_field(wp_unslash($_GET['rest_route'])) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Anonymous front-end page view: the query flag is only tested to decide whether the page may be cached, nothing is changed, so a nonce does not apply.
 
         $session_cookies = [
             'woocommerce_cart_hash',
@@ -1198,15 +1199,15 @@ class AceRedisCache {
             return true;
         }
 
-        if (isset($_GET['wc-ajax']) || isset($_GET['add-to-cart']) || isset($_GET['remove_item']) || isset($_GET['undo_item'])) {
+        if (isset($_GET['wc-ajax']) || isset($_GET['add-to-cart']) || isset($_GET['remove_item']) || isset($_GET['undo_item'])) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Anonymous front-end page view: the query flag is only tested to decide whether the page may be cached, nothing is changed, so a nonce does not apply.
             $this->wc_bypass_reason = 'query_string';
             return true;
         }
 
         if (
-            (isset($_GET['action']) && is_string($_GET['action']) && in_array(sanitize_key(wp_unslash($_GET['action'])), ['register', 'lostpassword', 'resetpass', 'logout'], true)) ||
-            isset($_GET['password-reset']) ||
-            isset($_GET['key'])
+            (isset($_GET['action']) && is_string($_GET['action']) && in_array(sanitize_key(wp_unslash($_GET['action'])), ['register', 'lostpassword', 'resetpass', 'logout'], true)) || // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Anonymous front-end page view: the query flag is only tested to decide whether the page may be cached, nothing is changed, so a nonce does not apply.
+            isset($_GET['password-reset']) || // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Anonymous front-end page view: the query flag is only tested to decide whether the page may be cached, nothing is changed, so a nonce does not apply.
+            isset($_GET['key']) // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Anonymous front-end page view: the query flag is only tested to decide whether the page may be cached, nothing is changed, so a nonce does not apply.
         ) {
             $this->wc_bypass_reason = 'query_string';
             return true;
@@ -1235,11 +1236,11 @@ class AceRedisCache {
     }
 
     private function is_sitemap_request() {
-        if (isset($_GET['sitemap']) || isset($_GET['sitemap-stylesheet'])) {
+        if (isset($_GET['sitemap']) || isset($_GET['sitemap-stylesheet'])) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Anonymous front-end page view: the query flag is only tested to decide whether the page may be cached, nothing is changed, so a nonce does not apply.
             return true;
         }
 
-        $request_uri = $_SERVER['REQUEST_URI'] ?? '';
+        $request_uri = $_SERVER['REQUEST_URI'] ?? ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Read raw on purpose: only tested to decide whether this page view may be cached, and the drop-in makes the same test on the raw request before WordPress loads; never stored or output.
         if ($request_uri === '') {
             return false;
         }
@@ -1283,7 +1284,7 @@ class AceRedisCache {
             return true;
         }
 
-        $request_uri = $_SERVER['REQUEST_URI'] ?? '';
+        $request_uri = $_SERVER['REQUEST_URI'] ?? ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Read raw on purpose: only tested to decide whether this page view may be cached, and the drop-in makes the same test on the raw request before WordPress loads; never stored or output.
         if ($request_uri === '') {
             return false;
         }
@@ -1425,7 +1426,7 @@ class AceRedisCache {
      * Case-insensitive Accept-Encoding check.
      */
     private function client_accepts_encoding($encoding) {
-        $accept = $_SERVER['HTTP_ACCEPT_ENCODING'] ?? '';
+        $accept = $_SERVER['HTTP_ACCEPT_ENCODING'] ?? ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Read raw on purpose: only searched for fixed encoding names, exactly as the drop-in does before WordPress loads; never stored or output.
         return stripos((string) $accept, (string) $encoding) !== false;
     }
 
@@ -1459,8 +1460,8 @@ class AceRedisCache {
         // before the page said so (once an hour per path). WooCommerce defines it on 'wp', before this.
         if (defined('DONOTCACHEPAGE') && DONOTCACHEPAGE) {
             $this->send_cache_status('BYPASS', 'donotcachepage');
-            $uri = (string) ($_SERVER['REQUEST_URI'] ?? '/');
-            $host = (string) ($_SERVER['HTTP_HOST'] ?? '');
+            $uri = (string) ($_SERVER['REQUEST_URI'] ?? '/'); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Read raw on purpose: names the stored page to drop or refresh, so it must be the same request URI the page was cached under.
+            $host = (string) ($_SERVER['HTTP_HOST'] ?? ''); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Read raw on purpose: only hashed or normalised into a Redis key that must match the one built from the raw request when the page was stored.
             try {
                 if ($this->cache_manager && method_exists($this->cache_manager, 'add')
                     && $this->cache_manager->add('ace_rc:dnc:' . md5($host . $uri), 1, HOUR_IN_SECONDS)) {
@@ -1478,12 +1479,12 @@ class AceRedisCache {
             return;
         }
         // Allow explicit bypass for benchmarking: ?aceredis_nocache=1
-        if (isset($_GET['aceredis_nocache']) && $_GET['aceredis_nocache'] == '1') {
+        if (isset($_GET['aceredis_nocache']) && $_GET['aceredis_nocache'] == '1') { // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Anonymous front-end page view: the query flag is only tested to decide whether the page may be cached, nothing is changed, so a nonce does not apply.
             $this->send_cache_status('BYPASS', 'query_string');
             return; // don't start buffering or touch cache
         }
         // Previews and the Customizer show unsaved changes: never serve or store them.
-        if (\is_preview() || \is_customize_preview() || isset($_GET['preview']) || isset($_GET['customize_changeset_uuid'])) {
+        if (\is_preview() || \is_customize_preview() || isset($_GET['preview']) || isset($_GET['customize_changeset_uuid'])) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Anonymous front-end page view: the query flag is only tested to decide whether the page may be cached, nothing is changed, so a nonce does not apply.
             $this->send_cache_status('BYPASS', 'preview');
             return;
         }
@@ -1622,7 +1623,7 @@ class AceRedisCache {
             $warm_gate_enabled = apply_filters('aceredis_enable_first_pass_skip', false, $cache_key, $this->settings);
             $is_first_pass = false;
             if ($warm_gate_enabled) {
-                $path = $_SERVER['REQUEST_URI'] ?? '/';
+                $path = $_SERVER['REQUEST_URI'] ?? '/'; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Read raw on purpose: only hashed or normalised into a Redis key that must match the one built from the raw request when the page was stored.
                 // Mark warmed (so subsequent request can store) but skip storing this pass.
                 $is_first_pass = $this->mark_path_requires_first_pass($path);
             }
@@ -1711,7 +1712,7 @@ class AceRedisCache {
                 // A background refresh replaced the stored copy: clear the same page in a Varnish
                 // in front, which otherwise keeps serving the copy it already had.
                 if (!$li && (!empty($_SERVER['HTTP_X_ACEREDIS_PRIME']) || !empty($_SERVER['HTTP_X_ACEREDIS_SITEMAP_PRIME']) || !empty($_SERVER['HTTP_X_ACEREDIS_REFRESH']))) {
-                    VarnishBridge::refreshed((string) ($_SERVER['REQUEST_URI'] ?? ''));
+                    VarnishBridge::refreshed((string) ($_SERVER['REQUEST_URI'] ?? '')); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Read raw on purpose: names the stored page to drop or refresh, so it must be the same request URI the page was cached under.
                 }
             } elseif ($skip_cache && defined('WP_DEBUG') && WP_DEBUG) {
                 $content .= "\n<!-- AceRedisCache: page_cache=SKIP host={$req_host} reason=" . ($skip_cache_reason ?: 'mismatch') . " -->";
@@ -1725,7 +1726,7 @@ class AceRedisCache {
             // A copy stored before this page said "do not cache" would otherwise keep being served
             // (and, once stale, queue refreshes that never store). Drop it, once an hour per path.
             if ($do_not_cache && $this->cache_manager && method_exists($this->cache_manager, 'add')) {
-                $uri = (string) ($_SERVER['REQUEST_URI'] ?? '/');
+                $uri = (string) ($_SERVER['REQUEST_URI'] ?? '/'); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Read raw on purpose: only hashed or normalised into a Redis key that must match the one built from the raw request when the page was stored.
                 try {
                     if ($this->cache_manager->add('ace_rc:dnc:' . md5($req_host . $uri), 1, HOUR_IN_SECONDS)) {
                         $this->purge_url($uri);
@@ -1786,7 +1787,7 @@ class AceRedisCache {
         if (empty($this->settings['enable_compression']) || !is_string($html) || $html === '') {
             return $html;
         }
-        $accept = $_SERVER['HTTP_ACCEPT_ENCODING'] ?? '';
+        $accept = $_SERVER['HTTP_ACCEPT_ENCODING'] ?? ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Read raw on purpose: only searched for fixed encoding names, exactly as the drop-in does before WordPress loads; never stored or output.
         $method = $this->settings['compression_method'] ?? 'brotli';
         // Prefer brotli if configured & accepted
         if ($method === 'brotli' && strpos($accept, 'br') !== false && function_exists('brotli_compress')) {
@@ -1840,10 +1841,10 @@ class AceRedisCache {
 
     private function is_rest_request() {
         if (defined('REST_REQUEST') && REST_REQUEST) return true;
-        $path = (string) wp_parse_url((string) ($_SERVER['REQUEST_URI'] ?? ''), PHP_URL_PATH);
+        $path = (string) wp_parse_url((string) ($_SERVER['REQUEST_URI'] ?? ''), PHP_URL_PATH); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Read raw on purpose: only tested to decide whether this page view may be cached, and the drop-in makes the same test on the raw request before WordPress loads; never stored or output.
         $prefix = function_exists('rest_get_url_prefix') ? rest_get_url_prefix() : 'wp-json';
         if ($path !== '' && preg_match('#^/' . preg_quote($prefix, '#') . '(/|$)#', $path)) return true;
-        return isset($_GET['rest_route']);
+        return isset($_GET['rest_route']); // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Anonymous front-end page view: the query flag is only tested to decide whether the page may be cached, nothing is changed, so a nonce does not apply.
     }
 
     /**
@@ -1912,7 +1913,7 @@ class AceRedisCache {
      */
     private function register_page_cache_path() {
         try {
-            return PagePathIndex::register($this->cache_manager->get_raw_client(), home_url(), self::normalize_request_uri($_SERVER['REQUEST_URI'] ?? '/'), $this->page_cache_physical_ttl());
+            return PagePathIndex::register($this->cache_manager->get_raw_client(), home_url(), self::normalize_request_uri($_SERVER['REQUEST_URI'] ?? '/'), $this->page_cache_physical_ttl()); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Read raw on purpose: the page cache key must match the one the drop-in builds before WordPress loads.
         } catch (\Throwable $error) { return false; }
     }
 
@@ -1929,7 +1930,7 @@ class AceRedisCache {
             $redis = $this->cache_manager->get_raw_client();
             if (!$redis || !method_exists($redis, 'rawCommand')) return false;
             $key = $this->singular_path_index_key($post->ID);
-            $path = self::normalize_request_uri($_SERVER['REQUEST_URI'] ?? '/');
+            $path = self::normalize_request_uri($_SERVER['REQUEST_URI'] ?? '/'); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Read raw on purpose: the page cache key must match the one the drop-in builds before WordPress loads.
             return PagePathIndex::register($redis, home_url(), $path, $this->page_cache_physical_ttl(), $key);
         } catch (\Throwable $error) { return false; }
     }
@@ -2545,8 +2546,8 @@ class AceRedisCache {
 
     private function generate_page_cache_key() {
         $version = $this->get_site_cache_version();
-        $host = $this->normalize_cache_host($_SERVER['HTTP_HOST'] ?? '');
-        $request_path = self::normalize_request_uri($_SERVER['REQUEST_URI'] ?? '/');
+        $host = $this->normalize_cache_host($_SERVER['HTTP_HOST'] ?? ''); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Read raw on purpose: the page cache key must match the one the drop-in builds before WordPress loads.
+        $request_path = self::normalize_request_uri($_SERVER['REQUEST_URI'] ?? '/'); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Read raw on purpose: the page cache key must match the one the drop-in builds before WordPress loads.
         $key_parts = [
             'page_cache',
             $request_path,
@@ -3005,6 +3006,7 @@ class AceRedisCache {
             'user-agent' => 'AceRedisCache-Primer/1.0',
             'headers' => [ 'X-AceRedis-Prime' => '1' ],
             'cookies' => [],
+            // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WordPress's own filter for requests a site makes to itself.
             'sslverify' => apply_filters('https_local_ssl_verify', false),
         ];
         try {
@@ -3798,6 +3800,7 @@ class AceRedisCache {
             'user-agent' => 'AceRedisCache-SitemapPrimer/1.0',
             'headers' => [ 'X-AceRedis-Sitemap-Prime' => '1' ],
             'cookies' => [],
+            // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WordPress's own filter for requests a site makes to itself.
             'sslverify' => apply_filters('https_local_ssl_verify', false),
         ];
 
@@ -4226,6 +4229,7 @@ class AceRedisCache {
         }
         $seen[$id] = true;
         // _bto_data is indexed by meta_key, so this reads only the composites' rows.
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- A prepared lookup run once when a component product is saved, to find the composite products that offer it; the answer is used at once, not kept.
         $found = $wpdb->get_results($wpdb->prepare(
             "SELECT post_id, meta_value FROM {$wpdb->postmeta} WHERE meta_key = '_bto_data' AND (meta_value LIKE %s OR meta_value LIKE %s)",
             '%i:' . $id . ';%',
@@ -4349,6 +4353,7 @@ class AceRedisCache {
         global $wpdb;
         $id = (int) $pattern->ID;
         $ref = '<!-- wp:block {"ref":' . $id;
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- A prepared lookup run once when a synced pattern is saved, to find the posts that use it; the answer is used at once, not kept.
         $rows = $wpdb->get_results($wpdb->prepare(
             "SELECT ID FROM {$wpdb->posts} WHERE post_status = 'publish' AND post_type <> 'revision'"
             . " AND (post_content LIKE %s OR post_content LIKE %s) LIMIT 200",
@@ -4585,7 +4590,7 @@ class AceRedisCache {
         }
         $hosts = array_unique(array_filter([
             $this->normalize_cache_host((string) wp_parse_url(home_url(), PHP_URL_HOST)),
-            $this->normalize_cache_host((string) ($_SERVER['HTTP_HOST'] ?? '')),
+            $this->normalize_cache_host((string) ($_SERVER['HTTP_HOST'] ?? '')), // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Read raw on purpose: only hashed or normalised into a Redis key that must match the one built from the raw request when the page was stored.
         ]));
         $urls = [];
         foreach ($hosts as $host) {
@@ -4750,7 +4755,7 @@ class AceRedisCache {
      */
     private function page_cache_fresh_ttl() {
         $ttl = (int) ($this->settings['ttl_page'] ?? 3600);
-        $ttl = (int) apply_filters('aceredis_page_ttl', $ttl, self::normalize_request_uri($_SERVER['REQUEST_URI'] ?? '/'), $this->settings);
+        $ttl = (int) apply_filters('aceredis_page_ttl', $ttl, self::normalize_request_uri($_SERVER['REQUEST_URI'] ?? '/'), $this->settings); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Read raw on purpose: the page cache key must match the one the drop-in builds before WordPress loads.
         $cap = self::page_cache_max_ttl($this->settings);
         if ($cap > 0 && $ttl > $cap) { $ttl = $cap; }
         return max(60, $ttl);
@@ -4784,7 +4789,7 @@ class AceRedisCache {
      */
     private function page_cache_grace() {
         $grace = (int) ($this->settings['page_cache_grace'] ?? 0);
-        return max(0, (int) apply_filters('aceredis_page_grace', $grace, self::normalize_request_uri($_SERVER['REQUEST_URI'] ?? '/'), $this->settings));
+        return max(0, (int) apply_filters('aceredis_page_grace', $grace, self::normalize_request_uri($_SERVER['REQUEST_URI'] ?? '/'), $this->settings)); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Read raw on purpose: the page cache key must match the one the drop-in builds before WordPress loads.
     }
 
     /**
@@ -4854,11 +4859,21 @@ class AceRedisCache {
      * Reconstruct the absolute URL of the current request (for background re-warming).
      */
     private function current_request_url() {
-        $host = $_SERVER['HTTP_HOST'] ?? wp_parse_url(home_url(), PHP_URL_HOST);
+        $host = $_SERVER['HTTP_HOST'] ?? wp_parse_url(home_url(), PHP_URL_HOST); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Read raw on purpose: rebuilds the address this page was cached under so the background refresh renews the same cache key.
         if (!$host) {
             return '';
         }
-        $uri = $_SERVER['REQUEST_URI'] ?? '/';
+        // Only ever refresh this site's own address. A request that arrived under another host
+        // name (a forged Host header, a bare IP) must not put that name in the refresh queue,
+        // where the server would later fetch it.
+        if (!self::request_matches_home_authority(home_url(), (string) $host)) {
+            $home = wp_parse_url(home_url());
+            $host = is_array($home) && !empty($home['host']) ? $home['host'] . (isset($home['port']) ? ':' . $home['port'] : '') : '';
+            if ($host === '') {
+                return '';
+            }
+        }
+        $uri = $_SERVER['REQUEST_URI'] ?? '/'; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Read raw on purpose: rebuilds the address this page was cached under so the background refresh renews the same cache key.
         return (is_ssl() ? 'https' : 'http') . '://' . $host . $uri;
     }
 
@@ -5603,14 +5618,14 @@ class AceRedisCache {
         if (defined('WP_DEBUG') && WP_DEBUG) {
             $late_flag = is_array($new_value) ? ($new_value['enable_transient_cache'] ?? 'MISS') : 'NA';
             $old_flag = is_array($old_value) ? ($old_value['enable_transient_cache'] ?? 'MISS') : 'NA';
-            Logger::trace('Ace-Redis-Cache: pre_update_settings_late transient=' . $late_flag . ' old=' . $old_flag . ' early=' . var_export($this->debug_pre_update_transient_early, true));
+            Logger::trace('Ace-Redis-Cache: pre_update_settings_late transient=' . $late_flag . ' old=' . $old_flag . ' early=' . var_export($this->debug_pre_update_transient_early, true)); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Diagnostic trace that only runs when WP_DEBUG is on.
         }
         // If early wanted 1 but late now 0, force it back to 1 and log backtrace
         if ($this->debug_pre_update_transient_early === 1 && is_array($new_value)) {
             $late_flag = $new_value['enable_transient_cache'] ?? 0;
             if ((int)$late_flag === 0) {
                 if (defined('WP_DEBUG') && WP_DEBUG) {
-                    $bt = debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 15);
+                    $bt = debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 15); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_debug_backtrace -- Diagnostic trace that only runs when WP_DEBUG is on.
                     // sanitize backtrace to function/class only
                     $simple = [];
                     foreach ($bt as $frame) {
@@ -5638,7 +5653,7 @@ class AceRedisCache {
                 $flag = 'NA';
             }
             if ((int)$flag === 0) {
-                $bt = debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 12);
+                $bt = debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 12); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_debug_backtrace -- Diagnostic trace that only runs when WP_DEBUG is on.
                 $simple = [];
                 foreach ($bt as $frame) {
                     $f = ($frame['class'] ?? '') . ($frame['type'] ?? '') . ($frame['function'] ?? '');
@@ -5707,7 +5722,7 @@ class AceRedisCache {
     }
 
     public function maybe_serve_asset_proxy_request() {
-        $asset = isset($_GET['aceredis_asset']) && is_string($_GET['aceredis_asset']) ? sanitize_text_field(wp_unslash($_GET['aceredis_asset'])) : '';
+        $asset = isset($_GET['aceredis_asset']) && is_string($_GET['aceredis_asset']) ? sanitize_text_field(wp_unslash($_GET['aceredis_asset'])) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Public read-only asset redirect to a same-origin address; nothing is changed, so a nonce does not apply.
         if ($asset === '') {
             return;
         }
@@ -5947,7 +5962,7 @@ class AceRedisCache {
         if (empty($this->settings['enable_static_asset_cache'])) { return $headers; }
         // Avoid altering login, admin ajax endpoints, REST
         if ($this->is_admin_auth_or_system_request()) { return $headers; }
-        $uri = $_SERVER['REQUEST_URI'] ?? '';
+        $uri = $_SERVER['REQUEST_URI'] ?? ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Only matched against fixed patterns to decide which response headers apply; never stored or output.
         if ($uri === '') { return $headers; }
         if (preg_match('#/(wp-admin/load-(?:styles|scripts)\.php|wp-login\.php)#i', $uri)) {
             return $headers;
@@ -6239,7 +6254,7 @@ class AceRedisCache {
         }
         
         // Skip for specific admin-related query variables
-        if (isset($_REQUEST['action']) || isset($_REQUEST['preview']) || isset($_REQUEST['customize_changeset_uuid'])) {
+        if (isset($_REQUEST['action']) || isset($_REQUEST['preview']) || isset($_REQUEST['customize_changeset_uuid'])) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only check of which kind of request this is; the action itself is verified by whoever handles it, nothing is changed here.
             return true;
         }
         
@@ -6265,13 +6280,13 @@ class AceRedisCache {
             'delete'      // Deleting posts
         ];
         
-        $current_action = $_REQUEST['action'] ?? '';
+        $current_action = $_REQUEST['action'] ?? ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Read-only: only compared with a fixed list of action names, never stored or output; the action itself is verified by whoever handles it.
         if (in_array($current_action, $force_scenarios)) {
             return true;
         }
         
         // Allow filtering for custom scenarios
-        return apply_filters('aceredis_force_transient_flush', false, $_REQUEST);
+        return apply_filters('aceredis_force_transient_flush', false, $_REQUEST); // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only check of which kind of request this is; the action itself is verified by whoever handles it, nothing is changed here.
     }
 
     /**

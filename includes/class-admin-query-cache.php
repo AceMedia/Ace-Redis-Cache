@@ -152,12 +152,14 @@ class AdminQueryCache {
         $trash = isset($_GET['post_status']) && 'trash' === $_GET['post_status']; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only list filter, as in core.
         return self::remember('months:' . $post_type . ':' . ($trash ? 'trash' : 'live'), function () use ($wpdb, $post_type, $trash) {
             if ($trash) {
+                // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Core's own query, prepared; this class is the cache for it (see remember()).
                 return $wpdb->get_results($wpdb->prepare(
                     "SELECT DISTINCT YEAR( post_date ) AS year, MONTH( post_date ) AS month FROM $wpdb->posts WHERE post_type = %s AND post_status = %s ORDER BY post_date DESC",
                     $post_type,
                     'trash'
                 ));
             }
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Core's own query, prepared; this class is the cache for it (see remember()).
             return $wpdb->get_results($wpdb->prepare(
                 "SELECT DISTINCT YEAR( post_date ) AS year, MONTH( post_date ) AS month FROM $wpdb->posts WHERE post_type = %s AND post_status != %s AND post_status != %s ORDER BY post_date DESC",
                 $post_type,
@@ -173,6 +175,7 @@ class AdminQueryCache {
         }
         global $wpdb;
         return self::remember('media_months', function () use ($wpdb) {
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Core's own query, prepared; this class is the cache for it (see remember()).
             return $wpdb->get_results($wpdb->prepare(
                 "SELECT DISTINCT YEAR( post_date ) AS year, MONTH( post_date ) AS month FROM $wpdb->posts WHERE post_type = %s ORDER BY post_date DESC",
                 'attachment'
@@ -185,9 +188,11 @@ class AdminQueryCache {
             return $keys;
         }
         global $wpdb;
+        // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WordPress core filter, applied so the cached list honours the same limit as core's meta_form().
         $limit = (int) apply_filters('postmeta_form_limit', 30);
         return self::remember('postmeta_keys:' . $limit, function () use ($wpdb, $limit) {
             // The query core runs in meta_form().
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Core's own query, prepared; this class is the cache for it (see remember()).
             return $wpdb->get_col($wpdb->prepare(
                 "SELECT DISTINCT meta_key FROM $wpdb->postmeta WHERE meta_key NOT BETWEEN '_' AND '_z' HAVING meta_key NOT LIKE %s ORDER BY meta_key LIMIT %d",
                 $wpdb->esc_like('_') . '%',
@@ -204,6 +209,7 @@ class AdminQueryCache {
         $type = (string) $type;
         // The query core runs in get_available_post_mime_types().
         return self::remember('mime_types:' . $type, function () use ($wpdb, $type) {
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Core's own query, prepared; this class is the cache for it (see remember()).
             return $wpdb->get_col($wpdb->prepare("SELECT DISTINCT post_mime_type FROM $wpdb->posts WHERE post_type = %s AND post_mime_type != ''", $type));
         }, ['attachments']);
     }
@@ -223,6 +229,7 @@ class AdminQueryCache {
         global $wpdb;
         // Stored as 1/0: a cached false would read as a miss.
         return (bool) self::remember('has_' . $type, function () use ($wpdb, $type) {
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Core's own query, prepared; this class is the cache for it (see remember()).
             return (int) (bool) $wpdb->get_var($wpdb->prepare(
                 "SELECT ID FROM $wpdb->posts WHERE post_type = 'attachment' AND post_mime_type LIKE %s LIMIT 1",
                 $wpdb->esc_like($type . '/') . '%'

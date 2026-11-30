@@ -609,6 +609,7 @@ class RedisConnection {
         // Check for admin AJAX requests
         if (defined('DOING_AJAX') && DOING_AJAX) {
             // Check if it's an admin AJAX request
+            // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Only reads the action name to recognise this plugin's own admin AJAX requests; every handler verifies its nonce and capability itself.
             if (isset($_POST['action']) && is_string($_POST['action']) && strpos(sanitize_key(wp_unslash($_POST['action'])), 'aceredis_') === 0) {
                 return true;
             }
@@ -616,6 +617,7 @@ class RedisConnection {
         
         // Check for REST API admin endpoints
         if (defined('REST_REQUEST') && REST_REQUEST) {
+            // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Raw request path, only tested for this plugin's REST namespace; never stored or output.
             if (isset($_SERVER['REQUEST_URI']) && strpos($_SERVER['REQUEST_URI'], '/ace-redis/') !== false) {
                 return true;
             }

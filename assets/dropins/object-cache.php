@@ -40,11 +40,13 @@ if (!function_exists('aceredis_oc_is_public_ajax')) {
     function aceredis_oc_is_public_ajax() {
         if (defined('ACEREDIS_OC_NO_PUBLIC_AJAX') && ACEREDIS_OC_NO_PUBLIC_AJAX) { return false; }
 
+        // phpcs:disable WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Only compared or pattern matched to classify the request, never stored or output; wp_unslash() and the sanitising functions are not loaded yet.
         $method = strtoupper($_SERVER['REQUEST_METHOD'] ?? 'GET');
         if ($method !== 'GET' && $method !== 'HEAD') { return false; } // POST ajax = mutation
 
         $uri    = $_SERVER['REQUEST_URI'] ?? '';
         $script = $_SERVER['SCRIPT_NAME'] ?? '';
+        // phpcs:enable WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
         $is_ep  = (strpos($uri, 'admin-ajax.php') !== false || strpos($script, 'admin-ajax.php') !== false
                 || strpos($uri, 'admin-post.php') !== false || strpos($script, 'admin-post.php') !== false);
         if (!$is_ep) { return false; }
@@ -76,12 +78,14 @@ if (!function_exists('aceredis_oc_is_member_front_ajax')) {
      */
     function aceredis_oc_is_member_front_ajax() {
         if (defined('ACEREDIS_OC_MEMBER_READ') && !ACEREDIS_OC_MEMBER_READ) { return false; }
+        // phpcs:disable WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Only compared or pattern matched to classify the request, never stored or output; wp_unslash() and the sanitising functions are not loaded yet.
         $method = strtoupper($_SERVER['REQUEST_METHOD'] ?? 'GET');
         if ($method !== 'GET' && $method !== 'HEAD') { return false; }
         $uri    = $_SERVER['REQUEST_URI'] ?? '';
         $script = $_SERVER['SCRIPT_NAME'] ?? '';
         if (strpos($uri, 'admin-ajax.php') === false && strpos($script, 'admin-ajax.php') === false) { return false; }
         if (strpos((string) ($_SERVER['HTTP_REFERER'] ?? ''), '/wp-admin/') !== false) { return false; }
+        // phpcs:enable WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
         foreach (array_keys($_COOKIE) as $ck) {
             if (strpos((string) $ck, 'wordpress_logged_in_') === 0) { return true; }
         }
@@ -89,25 +93,28 @@ if (!function_exists('aceredis_oc_is_member_front_ajax')) {
     }
 }
 
-$uri    = $_SERVER['REQUEST_URI']  ?? '';
-$script = $_SERVER['SCRIPT_NAME']  ?? '';
-$php    = $_SERVER['PHP_SELF']     ?? '';
+// phpcs:disable WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Only compared or pattern matched to classify the request, never stored or output; wp_unslash() and the sanitising functions are not loaded yet.
+$aceredis_uri    = $_SERVER['REQUEST_URI']  ?? '';
+$aceredis_script = $_SERVER['SCRIPT_NAME']  ?? '';
+$aceredis_php    = $_SERVER['PHP_SELF']     ?? '';
+// phpcs:enable WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
 
-$is_admin_req = (
-    strpos($uri, '/wp-admin/') !== false ||
-    strpos($script, '/wp-admin/') !== false ||
-    strpos($php, '/wp-admin/') !== false ||
-    strpos($uri, '/wp-login.php') !== false
+$aceredis_is_admin_req = (
+    strpos($aceredis_uri, '/wp-admin/') !== false ||
+    strpos($aceredis_script, '/wp-admin/') !== false ||
+    strpos($aceredis_php, '/wp-admin/') !== false ||
+    strpos($aceredis_uri, '/wp-login.php') !== false
 );
 
 // If you truly want to stop the entire request for admin pages (not recommended), uncomment:
-// if ($is_admin_req) { exit; }
+// if ($aceredis_is_admin_req) { exit; }
 
 // Safer: just force cache bypass for admin/login requests — EXCEPT anonymous public AJAX, which is
 // real guest traffic served through admin-ajax.php and must stay cache-eligible (see helper above).
-if ($is_admin_req && !aceredis_oc_is_public_ajax() && !aceredis_oc_is_member_front_ajax() && !defined('ACEREDIS_OC_BYPASS')) {
+if ($aceredis_is_admin_req && !aceredis_oc_is_public_ajax() && !aceredis_oc_is_member_front_ajax() && !defined('ACEREDIS_OC_BYPASS')) {
     define('ACEREDIS_OC_BYPASS', true);
 }
+unset($aceredis_uri, $aceredis_script, $aceredis_php, $aceredis_is_admin_req);
 
 if (!function_exists('aceredis_object_cache_is_woocommerce')) {
     function aceredis_object_cache_is_woocommerce() {
@@ -301,7 +308,7 @@ if (!class_exists('WP_Object_Cache')) {
         public function __construct() {
             // Emergency bypass
             $emergency_bypass = (defined('ACEREDIS_OC_BYPASS') && ACEREDIS_OC_BYPASS)
-                || (isset($_GET['aceredis_oc_bypass']) && $_GET['aceredis_oc_bypass'] == '1');
+                || (isset($_GET['aceredis_oc_bypass']) && $_GET['aceredis_oc_bypass'] == '1'); // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only request classification: decides whether this request may use the cache and changes nothing; runs before nonces can be verified.
             if ($emergency_bypass) { $this->bypass = true; }
 
             // Auto-bypass for admin/editor/REST/logged-in - improved early detection
@@ -310,16 +317,18 @@ if (!class_exists('WP_Object_Cache')) {
             foreach ($_COOKIE as $ck => $val) { if (strpos($ck, $logged_in_cookie) === 0) { $is_logged_in_cookie = true; break; } }
             
             // Early admin detection based on REQUEST_URI and script name
+            // phpcs:disable WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Only compared or pattern matched to classify the request, never stored or output; wp_unslash() and the sanitising functions are not loaded yet.
             $request_uri = $_SERVER['REQUEST_URI'] ?? '';
             $script_name = $_SERVER['SCRIPT_NAME'] ?? '';
             $php_self = $_SERVER['PHP_SELF'] ?? '';
+            // phpcs:enable WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
             
             $is_admin_by_url = (
                 strpos($request_uri, '/wp-admin/') !== false ||
                 strpos($script_name, '/wp-admin/') !== false ||
                 strpos($php_self, '/wp-admin/') !== false ||
                 strpos($request_uri, '/wp-login.php') !== false ||
-                (isset($_SERVER['HTTP_REFERER']) && strpos($_SERVER['HTTP_REFERER'], '/wp-admin/') !== false)
+                (isset($_SERVER['HTTP_REFERER']) && strpos($_SERVER['HTTP_REFERER'], '/wp-admin/') !== false) // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Only compared or pattern matched to classify the request, never stored or output; wp_unslash() and the sanitising functions are not loaded yet.
             );
             
             $is_ajax = (
@@ -328,7 +337,7 @@ if (!class_exists('WP_Object_Cache')) {
                 (isset($_SERVER['HTTP_X_REQUESTED_WITH']) && $_SERVER['HTTP_X_REQUESTED_WITH'] === 'XMLHttpRequest')
             );
             $request_path = (string) parse_url($request_uri, PHP_URL_PATH); // phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Drop-in runs before wp_parse_url is available.
-            $rest_route = isset($_GET['rest_route']) && is_string($_GET['rest_route']) ? urldecode($_GET['rest_route']) : '';
+            $rest_route = isset($_GET['rest_route']) && is_string($_GET['rest_route']) ? urldecode($_GET['rest_route']) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Only pattern matched to classify the request and changes nothing; runs before nonces can be verified and before wp_unslash() is loaded.
             $has_wc_session_cookie = false;
             $wc_cookie_prefixes = ['woocommerce_cart_hash', 'woocommerce_items_in_cart', 'wp_woocommerce_session_'];
             foreach ($_COOKIE as $ck => $val) {
@@ -346,6 +355,7 @@ if (!class_exists('WP_Object_Cache')) {
                 ($rest_route !== '' && preg_match('#^/wc/store/v1/(cart|checkout)(?:/|$)#i', $rest_route) === 1) ||
                 preg_match('#[?&]rest_route=(?:%2F|/)?wc(?:%2F|/)store(?:%2F|/)v1(?:%2F|/)(cart|checkout)(?:%2F|/|[&\#]|$)#i', (string) $request_uri) === 1
             );
+            // phpcs:disable WordPress.Security.NonceVerification.Recommended -- Read-only request classification: decides whether this request may use the cache and changes nothing; runs before nonces can be verified.
             $is_wc_cart_action = (
                 isset($_GET['wc-ajax']) ||
                 isset($_GET['add-to-cart']) ||
@@ -356,8 +366,9 @@ if (!class_exists('WP_Object_Cache')) {
                 isset($_GET['key']) ||
                 preg_match('#[?&](wc-ajax|add-to-cart|remove_item|undo_item|password-reset|key)=#i', (string) $request_uri) === 1
             );
+            // phpcs:enable WordPress.Security.NonceVerification.Recommended
             $is_wc_customer_session_request = ($has_wc_session_cookie || $is_wc_cart_endpoint || $is_wc_store_api_request || $is_wc_cart_action);
-            $request_method = strtoupper($_SERVER['REQUEST_METHOD'] ?? 'GET');
+            $request_method = strtoupper($_SERVER['REQUEST_METHOD'] ?? 'GET'); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Only compared or pattern matched to classify the request, never stored or output; wp_unslash() and the sanitising functions are not loaded yet.
             $is_cron = (defined('DOING_CRON') && DOING_CRON);
             $is_cli  = (defined('WP_CLI') && WP_CLI);
             $allow_methods = ['GET','HEAD'];
@@ -376,8 +387,8 @@ if (!class_exists('WP_Object_Cache')) {
             $is_update_operation = (
                 strpos($request_uri, 'wp-admin/update-core.php') !== false ||
                 strpos($request_uri, 'wp-admin/update.php') !== false ||
-                isset($_GET['action']) && in_array($_GET['action'], ['update-plugin', 'update-theme', 'upgrade-plugin', 'upgrade-theme']) ||
-                (isset($_POST['action']) && is_string($_POST['action']) && strpos($_POST['action'], 'update') !== false)
+                isset($_GET['action']) && in_array($_GET['action'], ['update-plugin', 'update-theme', 'upgrade-plugin', 'upgrade-theme']) || // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only request classification: decides whether this request may use the cache and changes nothing; runs before nonces can be verified.
+                (isset($_POST['action']) && is_string($_POST['action']) && strpos($_POST['action'], 'update') !== false) // phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Only pattern matched to classify the request and changes nothing; runs before nonces can be verified and before wp_unslash() is loaded.
             );
             
             $this->request_context = [
@@ -604,7 +615,7 @@ if (!class_exists('WP_Object_Cache')) {
          */
         public function log_slow_request() {
             $min = defined('ACEREDIS_OC_SLOW_LOG_MS') ? (int) ACEREDIS_OC_SLOW_LOG_MS : 1500;
-            $ms  = (int) round((microtime(true) - (float) ($_SERVER['REQUEST_TIME_FLOAT'] ?? microtime(true))) * 1000);
+            $ms  = (int) round((microtime(true) - (float) ($_SERVER['REQUEST_TIME_FLOAT'] ?? microtime(true))) * 1000); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Set by PHP itself and cast to float.
             if ($min <= 0 || $ms < $min) { return; }
             $file = defined('ACEREDIS_OC_SLOW_LOG') ? (string) ACEREDIS_OC_SLOW_LOG : '';
             if ($file === '') {
@@ -616,11 +627,13 @@ if (!class_exists('WP_Object_Cache')) {
                 : ($this->wc_read_mode ? 'wc-read'
                 : ($this->runtime_only_mode || $this->bypass ? 'no-redis'
                 : ($this->redis !== null && $this->connected ? 'redis' : 'no-conn')));
-            $path = (string) parse_url((string) ($_SERVER['REQUEST_URI'] ?? ''), PHP_URL_PATH); // phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Drop-in runs before wp_parse_url is available.
-            if (isset($_REQUEST['action']) && is_string($_REQUEST['action'])) { $path .= '?action=' . substr($_REQUEST['action'], 0, 60); }
+            $path = (string) parse_url((string) ($_SERVER['REQUEST_URI'] ?? ''), PHP_URL_PATH); // phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url, WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Drop-in runs before wp_parse_url is available. Control characters are stripped on the next line.
+            // Nothing from the request may add a line or a column to this tab-separated log.
+            $path = (string) preg_replace('/[\x00-\x1F\x7F]/', '', $path);
+            if (isset($_REQUEST['action']) && is_string($_REQUEST['action'])) { $path .= '?action=' . preg_replace('/[^A-Za-z0-9_.:\/\-]/', '', substr($_REQUEST['action'], 0, 60)); } // phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Logged for diagnosis only, cut to 60 characters and limited to a fixed character set on this line; nothing is changed.
             global $wpdb;
             $line = sprintf("%s\t%d\t%s\t%s\t%s\tq=%d\thit=%d\tmiss=%d\tmr=%d\tmem=%dM\t%d\t%s\n",
-                gmdate('Y-m-d\TH:i:s\Z'), $ms, strtoupper($_SERVER['REQUEST_METHOD'] ?? '-'),
+                gmdate('Y-m-d\TH:i:s\Z'), $ms, preg_replace('/[^A-Z\-]/', '', strtoupper($_SERVER['REQUEST_METHOD'] ?? '-')), // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Limited to capital letters on this line.
                 $this->signed_in ? 'member' : 'guest', $mode,
                 isset($wpdb->num_queries) ? (int) $wpdb->num_queries : -1,
                 $this->stats['redis_hits'] ?? 0, $this->stats['redis_misses'] ?? 0, $this->stats['member_read_hits'] ?? 0,
@@ -794,6 +807,7 @@ if (!class_exists('WP_Object_Cache')) {
                     $option_name = 'aceredis_cache_settings';
                     if ($options_table !== '') {
                         try {
+                            // phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter -- This is the object cache itself, so get_option() would recurse into it; the table name comes from $wpdb and the option name is a placeholder.
                             $option_value = $wpdb->get_var($wpdb->prepare(
                                 "SELECT option_value FROM {$options_table} WHERE option_name = %s",
                                 $option_name
@@ -806,6 +820,7 @@ if (!class_exists('WP_Object_Cache')) {
                                 ));
                             }
                             // aceredis-source-only:end
+                            // phpcs:enable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter
                             if ($option_value && is_string($option_value)) {
                                 $plugin_settings = json_decode($option_value, true);
                                 if (json_last_error() !== JSON_ERROR_NONE) {
@@ -1127,7 +1142,7 @@ if (!class_exists('WP_Object_Cache')) {
         protected function prof_log($type, $key, $ms, $extra = '') {
             if (!defined('ACEREDIS_OC_PROF') || !ACEREDIS_OC_PROF) { return; }
             if ($ms < $this->slow_threshold_ms) { return; }
-            error_log(sprintf('%s %s %.1fms%s', $type, $key, $ms, $extra));
+            error_log(sprintf('%s %s %.1fms%s', $type, $key, $ms, $extra)); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Opt-in profiler: only runs when ACEREDIS_OC_PROF is defined in wp-config.php.
         }
 
         protected function runtime_get($group, $key, &$found) {
@@ -2192,6 +2207,7 @@ if (!class_exists('WP_Object_Cache')) {
 // is compiled, even when the file returns early. The off switch above must leave none of them
 // behind, or WordPress would take this for a working object cache.
 if (!function_exists('wp_cache_init')) {
+// phpcs:disable WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- These are the functions WordPress requires an object cache drop-in to define, under exactly these names.
 function wp_cache_init() {
     global $wp_object_cache, $aceredis_shared_connection;
     $wp_object_cache = new WP_Object_Cache();
@@ -2254,8 +2270,9 @@ function aceredis_add_write_through_groups($groups) { global $wp_object_cache; r
 function wp_cache_switch_to_blog($blog_id) { global $wp_object_cache; return $wp_object_cache->switch_to_blog($blog_id); }
 function wp_cache_close() { global $wp_object_cache; return $wp_object_cache && method_exists($wp_object_cache, 'close') ? $wp_object_cache->close() : false; }
 function wp_cache_reset() { global $wp_object_cache; return $wp_object_cache && method_exists($wp_object_cache, 'reset') ? $wp_object_cache->reset() : false; }
+// phpcs:enable WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound
 
-function wp_cache_get_runtime_stats() {
+function aceredis_oc_get_runtime_stats() {
     global $wp_object_cache;
     if ($wp_object_cache && method_exists($wp_object_cache, 'get_runtime_stats')) {
         return $wp_object_cache->get_runtime_stats();
@@ -2264,7 +2281,7 @@ function wp_cache_get_runtime_stats() {
     return [];
 }
 
-function wp_cache_reset_runtime_stats() {
+function aceredis_oc_reset_runtime_stats() {
     global $wp_object_cache;
     if ($wp_object_cache && method_exists($wp_object_cache, 'reset_runtime_stats')) {
         return $wp_object_cache->reset_runtime_stats();

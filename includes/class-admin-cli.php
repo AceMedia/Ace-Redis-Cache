@@ -370,6 +370,7 @@ class Admin_CLI {
      * Show top 20 autoloaded options by size.
      */
     public static function cmd_top() {
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- One-off WP-CLI diagnostic read; no values interpolated, table name from $wpdb.
         global $wpdb; $rows = $wpdb->get_results("SELECT option_name, LENGTH(option_value) sz FROM {$wpdb->options} WHERE autoload='yes' ORDER BY sz DESC LIMIT 20", ARRAY_A);
         if (!$rows) { \WP_CLI::log('No autoload rows found.'); return; }
         $table = [];
@@ -388,6 +389,7 @@ class Admin_CLI {
         global $wpdb; $changed=0; $skipped=[]; $updated=[];
         foreach ($names as $name) {
             if (in_array($name, $protected, true)) { $skipped[] = $name; continue; }
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- WP-CLI maintenance write to the autoload flag, which core offers no API to change without rewriting the value.
             $res = $wpdb->update($wpdb->options, ['autoload' => 'no'], ['option_name' => $name, 'autoload' => 'yes']);
             if ($res === false) { $skipped[] = $name; continue; }
             if ($res > 0) { $changed++; $updated[] = $name; }

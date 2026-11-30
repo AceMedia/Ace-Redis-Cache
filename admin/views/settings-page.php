@@ -431,49 +431,49 @@ $aceredis_object_dropin_bootstrap = aceredis_dropin_status_bootstrap('object', $
                             <?php echo wp_kses_post(aceredis_scope_traffic_light('green', 'amber', 'Compression mainly affects cached guest responses and any shared output processing.')); ?>
                             <p class="description">Compress cached content to reduce size and bandwidth.</p>
                             <?php
-                                $brotli_available = function_exists('brotli_compress');
-                                $gzip_available = function_exists('gzencode') || function_exists('gzcompress');
-                                $php_mm = PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION;
-                                $method = $settings['compression_method'] ?? 'brotli';
-                                $available_methods = [];
-                                if ($brotli_available) { $available_methods[] = 'brotli'; }
-                                if ($gzip_available) { $available_methods[] = 'gzip'; }
-                                if (count($available_methods) === 1) {
-                                    $method = $available_methods[0];
-                                } elseif (!in_array($method, ['brotli', 'gzip'], true)) {
-                                    $method = !empty($available_methods) ? $available_methods[0] : 'brotli';
-                                } elseif (!empty($available_methods) && !in_array($method, $available_methods, true)) {
-                                    $method = in_array('gzip', $available_methods, true) ? 'gzip' : $available_methods[0];
+                                $aceredis_brotli_available = function_exists('brotli_compress');
+                                $aceredis_gzip_available = function_exists('gzencode') || function_exists('gzcompress');
+                                $aceredis_php_mm = PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION;
+                                $aceredis_method = $settings['compression_method'] ?? 'brotli';
+                                $aceredis_available_methods = [];
+                                if ($aceredis_brotli_available) { $aceredis_available_methods[] = 'brotli'; }
+                                if ($aceredis_gzip_available) { $aceredis_available_methods[] = 'gzip'; }
+                                if (count($aceredis_available_methods) === 1) {
+                                    $aceredis_method = $aceredis_available_methods[0];
+                                } elseif (!in_array($aceredis_method, ['brotli', 'gzip'], true)) {
+                                    $aceredis_method = !empty($aceredis_available_methods) ? $aceredis_available_methods[0] : 'brotli';
+                                } elseif (!empty($aceredis_available_methods) && !in_array($aceredis_method, $aceredis_available_methods, true)) {
+                                    $aceredis_method = in_array('gzip', $aceredis_available_methods, true) ? 'gzip' : $aceredis_available_methods[0];
                                 }
                             ?>
                             <div class="compression-methods" style="margin-top:8px;">
-                                <label style="margin-right: 12px; opacity: <?php echo $brotli_available ? '1' : '0.5'; ?>;">
-                                    <input type="radio" name="aceredis_cache_settings[compression_method]" value="brotli" <?php checked($method, 'brotli'); ?> <?php disabled(!$brotli_available); ?> />
-                                    Brotli <?php if (!$brotli_available) echo '(not available)'; ?>
+                                <label style="margin-right: 12px; opacity: <?php echo $aceredis_brotli_available ? '1' : '0.5'; ?>;">
+                                    <input type="radio" name="aceredis_cache_settings[compression_method]" value="brotli" <?php checked($aceredis_method, 'brotli'); ?> <?php disabled(!$aceredis_brotli_available); ?> />
+                                    Brotli <?php if (!$aceredis_brotli_available) echo '(not available)'; ?>
                                 </label>
-                                <label style="opacity: <?php echo $gzip_available ? '1' : '0.5'; ?>;">
-                                    <input type="radio" name="aceredis_cache_settings[compression_method]" value="gzip" <?php checked($method, 'gzip'); ?> <?php disabled(!$gzip_available); ?> />
-                                    Gzip <?php if (!$gzip_available) echo '(not available)'; ?>
+                                <label style="opacity: <?php echo $aceredis_gzip_available ? '1' : '0.5'; ?>;">
+                                    <input type="radio" name="aceredis_cache_settings[compression_method]" value="gzip" <?php checked($aceredis_method, 'gzip'); ?> <?php disabled(!$aceredis_gzip_available); ?> />
+                                    Gzip <?php if (!$aceredis_gzip_available) echo '(not available)'; ?>
                                 </label>
                             </div>
-                            <p class="description">If a method is unavailable in PHP, it will be greyed out. Runtime detected: PHP <?php echo esc_html($php_mm); ?>.</p>
-                            <?php if (!$brotli_available || !$gzip_available): ?>
+                            <p class="description">If a method is unavailable in PHP, it will be greyed out. Runtime detected: PHP <?php echo esc_html($aceredis_php_mm); ?>.</p>
+                            <?php if (!$aceredis_brotli_available || !$aceredis_gzip_available): ?>
                             <details style="margin-top:10px;">
                                 <summary style="cursor:pointer;">Install commands for missing compression methods</summary>
                                 <div style="margin-top:8px;">
-                                    <?php if (!$brotli_available): ?>
+                                    <?php if (!$aceredis_brotli_available): ?>
                                     <p style="margin:6px 0;"><strong>Brotli missing:</strong></p>
                                     <pre style="white-space:pre-wrap;">sudo apt update
-sudo apt install -y php<?php echo esc_html($php_mm); ?>-brotli || sudo apt install -y php-brotli
-sudo phpenmod -v <?php echo esc_html($php_mm); ?> -s fpm brotli || true
-sudo systemctl restart php<?php echo esc_html($php_mm); ?>-fpm
+sudo apt install -y php<?php echo esc_html($aceredis_php_mm); ?>-brotli || sudo apt install -y php-brotli
+sudo phpenmod -v <?php echo esc_html($aceredis_php_mm); ?> -s fpm brotli || true
+sudo systemctl restart php<?php echo esc_html($aceredis_php_mm); ?>-fpm
 php -m | grep -i brotli</pre>
                                     <?php endif; ?>
-                                    <?php if (!$gzip_available): ?>
+                                    <?php if (!$aceredis_gzip_available): ?>
                                     <p style="margin:6px 0;"><strong>Gzip (zlib) missing:</strong></p>
                                     <pre style="white-space:pre-wrap;">sudo apt update
-sudo apt install -y php<?php echo esc_html($php_mm); ?>-common zlib1g
-sudo systemctl restart php<?php echo esc_html($php_mm); ?>-fpm
+sudo apt install -y php<?php echo esc_html($aceredis_php_mm); ?>-common zlib1g
+sudo systemctl restart php<?php echo esc_html($aceredis_php_mm); ?>-fpm
 php -m | grep -i zlib</pre>
                                     <?php endif; ?>
                                 </div>
@@ -565,14 +565,14 @@ php -m | grep -i zlib</pre>
                                 <input type="number" name="aceredis_cache_settings[static_asset_cache_ttl]" id="static_asset_cache_ttl" value="<?php echo esc_attr($settings['static_asset_cache_ttl'] ?? 604800); ?>" min="86400" max="31536000" class="regular-text" style="max-width:160px;" /> seconds
                                 <p class="description" style="margin-top:4px;">Recommended: 7 days (604800) – 1 year (31536000). Values outside 1d–1y are clamped.</p>
                             </div>
-                            <?php $server_headers_detected = !empty($static_header_probe['checked']) && !empty($static_header_probe['detected']); ?>
-                            <label style="margin-top:8px; display:block; <?php echo $server_headers_detected ? 'opacity:0.5;' : ''; ?>">
+                            <?php $aceredis_server_headers_detected = !empty($static_header_probe['checked']) && !empty($static_header_probe['detected']); ?>
+                            <label style="margin-top:8px; display:block; <?php echo $aceredis_server_headers_detected ? 'opacity:0.5;' : ''; ?>">
                                 <input type="checkbox" name="aceredis_cache_settings[manage_static_cache_via_htaccess]" id="manage_static_cache_via_htaccess" value="1"
                                     <?php checked($settings['manage_static_cache_via_htaccess'] ?? 0); ?>
-                                    <?php disabled($server_headers_detected); ?> />
+                                    <?php disabled($aceredis_server_headers_detected); ?> />
                                 Manage static cache headers via site-root .htaccess (Apache only)
                             </label>
-                            <?php if ($server_headers_detected): ?>
+                            <?php if ($aceredis_server_headers_detected): ?>
                                 <p class="description" style="margin-top:4px; color:#2e7d32;">&#10003; Server-level headers already detected — .htaccess management disabled to avoid conflicts.</p>
                             <?php else: ?>
                                 <p class="description">Writes a small managed block to <code>.htaccess</code> for static file Cache-Control and Expires headers when the server is not already doing it.</p>
@@ -585,7 +585,7 @@ php -m | grep -i zlib</pre>
                             <p class="description">If long-lived cache headers are already detected, the plugin removes its managed .htaccess block to avoid duplicate logic.</p>
 
                             <?php if (!empty($static_header_probe['checked'])): ?>
-                                <?php if ($server_headers_detected): ?>
+                                <?php if ($aceredis_server_headers_detected): ?>
                                     <p class="description" style="margin-top:8px; color:#2e7d32;">&#10003; Server is already sending long-lived static cache headers<?php echo !empty($static_header_probe['cache_control']) ? ' (<code>' . esc_html($static_header_probe['cache_control']) . '</code>)' : '.'; ?></p>
                                 <?php else: ?>
                                     <p class="description" style="margin-top:8px; color:#b26a00;">Probe did not detect long-lived static cache headers<?php echo !empty($static_header_probe['cache_control']) ? ': ' . esc_html($static_header_probe['cache_control']) : '.'; ?> Enable .htaccess management above, or apply the server configuration below.</p>
@@ -593,17 +593,17 @@ php -m | grep -i zlib</pre>
                             <?php endif; ?>
 
                             <?php
-                            $htaccess_ttl = (int)($settings['static_asset_cache_ttl'] ?? 604800);
-                            if ($htaccess_ttl < 86400) { $htaccess_ttl = 86400; }
-                            if ($htaccess_ttl > 31536000) { $htaccess_ttl = 31536000; }
-                            $htaccess_years  = $htaccess_ttl >= 31536000 ? '1 year'   : ($htaccess_ttl >= 2592000 ? '1 month' : '1 week');
-                            $abspath_str     = esc_js(ABSPATH);
-                            $site_root       = rtrim(ABSPATH, '/\\');
+                            $aceredis_htaccess_ttl = (int)($settings['static_asset_cache_ttl'] ?? 604800);
+                            if ($aceredis_htaccess_ttl < 86400) { $aceredis_htaccess_ttl = 86400; }
+                            if ($aceredis_htaccess_ttl > 31536000) { $aceredis_htaccess_ttl = 31536000; }
+                            $aceredis_htaccess_years  = $aceredis_htaccess_ttl >= 31536000 ? '1 year'   : ($aceredis_htaccess_ttl >= 2592000 ? '1 month' : '1 week');
+                            $aceredis_abspath_str     = esc_js(ABSPATH);
+                            $aceredis_site_root       = rtrim(ABSPATH, '/\\');
                             ?>
                             <details class="ace-server-config-details" <?php echo !empty($static_header_probe['checked']) && empty($static_header_probe['detected']) ? 'open' : ''; ?>>
                                 <summary>
                                     Server Configuration Instructions
-                                    <?php if ($server_headers_detected): ?>
+                                    <?php if ($aceredis_server_headers_detected): ?>
                                         <span class="ace-config-badge ace-config-badge--detected">&#10003; already applied</span>
                                     <?php else: ?>
                                         <span class="ace-config-badge ace-config-badge--missing">not yet detected</span>
@@ -613,7 +613,7 @@ php -m | grep -i zlib</pre>
                                     <p class="ace-snippet-intro">Apply one of these at the server level instead of using the .htaccess toggle above. Apache and Nginx options are provided.</p>
 
                                     <div class="ace-snippet-block">
-                                        <p class="ace-snippet-label">Apache — add to <code><?php echo esc_html($site_root); ?>/.htaccess</code></p>
+                                        <p class="ace-snippet-label">Apache — add to <code><?php echo esc_html($aceredis_site_root); ?>/.htaccess</code></p>
                                         <div class="ace-snippet-wrap">
                                             <pre id="ace-htaccess-rules"><?php
 echo esc_html(
@@ -622,29 +622,29 @@ echo esc_html(
     ExpiresActive On
     ExpiresDefault                              "access plus 1 month"
     ExpiresByType text/html                     "access plus 0 seconds"
-    ExpiresByType text/css                      "access plus ' . $htaccess_years . '"
-    ExpiresByType application/javascript        "access plus ' . $htaccess_years . '"
-    ExpiresByType text/javascript               "access plus ' . $htaccess_years . '"
-    ExpiresByType application/x-javascript      "access plus ' . $htaccess_years . '"
-    ExpiresByType image/jpeg                    "access plus ' . $htaccess_years . '"
-    ExpiresByType image/png                     "access plus ' . $htaccess_years . '"
-    ExpiresByType image/gif                     "access plus ' . $htaccess_years . '"
-    ExpiresByType image/webp                    "access plus ' . $htaccess_years . '"
-    ExpiresByType image/avif                    "access plus ' . $htaccess_years . '"
-    ExpiresByType image/svg+xml                 "access plus ' . $htaccess_years . '"
-    ExpiresByType image/x-icon                  "access plus ' . $htaccess_years . '"
-    ExpiresByType font/woff                     "access plus ' . $htaccess_years . '"
-    ExpiresByType font/woff2                    "access plus ' . $htaccess_years . '"
-    ExpiresByType application/font-woff2        "access plus ' . $htaccess_years . '"
-    ExpiresByType application/x-font-woff       "access plus ' . $htaccess_years . '"
-    ExpiresByType application/x-font-ttf        "access plus ' . $htaccess_years . '"
-    ExpiresByType font/opentype                 "access plus ' . $htaccess_years . '"
-    ExpiresByType video/mp4                     "access plus ' . $htaccess_years . '"
+    ExpiresByType text/css                      "access plus ' . $aceredis_htaccess_years . '"
+    ExpiresByType application/javascript        "access plus ' . $aceredis_htaccess_years . '"
+    ExpiresByType text/javascript               "access plus ' . $aceredis_htaccess_years . '"
+    ExpiresByType application/x-javascript      "access plus ' . $aceredis_htaccess_years . '"
+    ExpiresByType image/jpeg                    "access plus ' . $aceredis_htaccess_years . '"
+    ExpiresByType image/png                     "access plus ' . $aceredis_htaccess_years . '"
+    ExpiresByType image/gif                     "access plus ' . $aceredis_htaccess_years . '"
+    ExpiresByType image/webp                    "access plus ' . $aceredis_htaccess_years . '"
+    ExpiresByType image/avif                    "access plus ' . $aceredis_htaccess_years . '"
+    ExpiresByType image/svg+xml                 "access plus ' . $aceredis_htaccess_years . '"
+    ExpiresByType image/x-icon                  "access plus ' . $aceredis_htaccess_years . '"
+    ExpiresByType font/woff                     "access plus ' . $aceredis_htaccess_years . '"
+    ExpiresByType font/woff2                    "access plus ' . $aceredis_htaccess_years . '"
+    ExpiresByType application/font-woff2        "access plus ' . $aceredis_htaccess_years . '"
+    ExpiresByType application/x-font-woff       "access plus ' . $aceredis_htaccess_years . '"
+    ExpiresByType application/x-font-ttf        "access plus ' . $aceredis_htaccess_years . '"
+    ExpiresByType font/opentype                 "access plus ' . $aceredis_htaccess_years . '"
+    ExpiresByType video/mp4                     "access plus ' . $aceredis_htaccess_years . '"
     ExpiresByType application/pdf               "access plus 1 month"
 </IfModule>
 <IfModule mod_headers.c>
     <FilesMatch "\.(css|js|png|jpg|jpeg|gif|webp|avif|svg|ico|woff|woff2|ttf|eot|otf|mp4|pdf)$">
-        Header set Cache-Control "public, max-age=' . $htaccess_ttl . ', immutable"
+        Header set Cache-Control "public, max-age=' . $aceredis_htaccess_ttl . ', immutable"
         Header unset ETag
     </FilesMatch>
     FileETag None
@@ -663,8 +663,8 @@ echo esc_html(
 echo esc_html(
 '# Ace Redis Cache - Static Asset Headers (Nginx)
 location ~* \.(css|js|png|jpg|jpeg|gif|webp|avif|svg|ico|woff|woff2|ttf|eot|otf|mp4|pdf)$ {
-    expires ' . $htaccess_ttl . 's;
-    add_header Cache-Control "public, max-age=' . $htaccess_ttl . ', immutable";
+    expires ' . $aceredis_htaccess_ttl . 's;
+    add_header Cache-Control "public, max-age=' . $aceredis_htaccess_ttl . ', immutable";
     add_header X-Content-Type-Options "nosniff";
     etag off;
     access_log off;
@@ -726,13 +726,13 @@ location ~* \.(css|js|png|jpg|jpeg|gif|webp|avif|svg|ico|woff|woff2|ttf|eot|otf|
                                 <input type="number" name="aceredis_cache_settings[block_cache_ttl]" id="block_cache_ttl" value="<?php echo esc_attr($settings['block_cache_ttl'] ?? 43200); ?>" min="300" max="604800" class="small-text" style="width:90px;" /> seconds</p>
                             </div>
                             <div class="ace-block-cache-stats" style="margin-top:8px; font-size:12px; line-height:1.5;">
-                                <?php if ($aceredis_bc_stats): $t = $aceredis_bc_stats['totals']; ?>
+                                <?php if ($aceredis_bc_stats): $aceredis_bc_totals = $aceredis_bc_stats['totals']; ?>
                                     <p><strong>Today:</strong> <?php echo (int) ($aceredis_bc_today['hits'] ?? 0); ?> hits, <?php echo esc_html(number_format(($aceredis_bc_today['saved_ms'] ?? 0) / 1000, 1)); ?> s render time saved, <?php echo (int) ($aceredis_bc_today['saved_queries'] ?? 0); ?> queries saved.
-                                    <br /><strong>Last 7 days:</strong> <?php echo (int) $t['hits']; ?> hits, <?php echo (int) $t['misses']; ?> misses, <?php echo esc_html(number_format($t['saved_ms'] / 1000, 1)); ?> s saved, <?php echo (int) $t['saved_queries']; ?> queries saved.</p>
+                                    <br /><strong>Last 7 days:</strong> <?php echo (int) $aceredis_bc_totals['hits']; ?> hits, <?php echo (int) $aceredis_bc_totals['misses']; ?> misses, <?php echo esc_html(number_format($aceredis_bc_totals['saved_ms'] / 1000, 1)); ?> s saved, <?php echo (int) $aceredis_bc_totals['saved_queries']; ?> queries saved.</p>
                                     <?php if ($aceredis_bc_stats['blocks']): ?>
                                     <table class="widefat striped" style="max-width:640px;"><thead><tr><th>Profile / block</th><th>Hits</th><th>Misses</th><th>Avg render</th><th>Time saved</th><th>Queries saved</th></tr></thead><tbody>
-                                    <?php foreach ($aceredis_bc_stats['blocks'] as $b => $row): ?>
-                                        <tr><td><code><?php echo esc_html(str_replace('|', ' / ', $b)); ?></code></td><td><?php echo (int) $row['hits']; ?></td><td><?php echo (int) $row['misses']; ?></td><td><?php echo esc_html($row['avg_ms']); ?> ms</td><td><?php echo esc_html(number_format($row['saved_ms'] / 1000, 1)); ?> s</td><td><?php echo (int) $row['saved_queries']; ?></td></tr>
+                                    <?php foreach ($aceredis_bc_stats['blocks'] as $aceredis_bc_block => $aceredis_bc_row): ?>
+                                        <tr><td><code><?php echo esc_html(str_replace('|', ' / ', $aceredis_bc_block)); ?></code></td><td><?php echo (int) $aceredis_bc_row['hits']; ?></td><td><?php echo (int) $aceredis_bc_row['misses']; ?></td><td><?php echo esc_html($aceredis_bc_row['avg_ms']); ?> ms</td><td><?php echo esc_html(number_format($aceredis_bc_row['saved_ms'] / 1000, 1)); ?> s</td><td><?php echo (int) $aceredis_bc_row['saved_queries']; ?></td></tr>
                                     <?php endforeach; ?>
                                     </tbody></table>
                                     <?php endif; ?>

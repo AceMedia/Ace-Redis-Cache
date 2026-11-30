@@ -588,8 +588,8 @@ class API_Handler {
             }
             if (method_exists($wp_object_cache,'is_bypassed')) { $runtime_bypass = $wp_object_cache->is_bypassed(); }
         }
-        if (empty($runtime_stats) && function_exists('wp_cache_get_runtime_stats')) {
-            $tmp_stats = wp_cache_get_runtime_stats();
+        if (empty($runtime_stats) && function_exists('aceredis_oc_get_runtime_stats')) {
+            $tmp_stats = aceredis_oc_get_runtime_stats();
             if (is_array($tmp_stats)) {
                 $runtime_stats = $tmp_stats;
             }
@@ -648,6 +648,7 @@ class API_Handler {
         $display_bypass = !$probe_guest_context && $bypass && $bypass_reason !== 'editor_admin';
         $display_bypass_reason = $display_bypass ? $bypass_reason : null;
         $slow_ops = get_transient('aceredis_slow_op_count'); $slow_ops = $slow_ops!==false ? (int)$slow_ops : 0;
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- One-off diagnostic read of the autoload size for the status panel; no values interpolated, table name from $wpdb.
         $autoload_size = 0; if (isset($wpdb)) { $row = $wpdb->get_row("SELECT SUM(LENGTH(option_value)) AS sz FROM {$wpdb->options} WHERE autoload='yes'"); if ($row && isset($row->sz)) { $autoload_size = (int)$row->sz; } }
         $tips = [];
         if (!$using_dropin) {
@@ -861,7 +862,7 @@ class API_Handler {
             $stored_flag = is_array($stored) ? ($stored['enable_transient_cache'] ?? 'MISS') : 'NA';
             $raw_flag = is_array($raw_db) ? ($raw_db['enable_transient_cache'] ?? 'MISS') : 'NA';
             if (defined('WP_DEBUG') && WP_DEBUG) {
-                Logger::trace('Ace-Redis-Cache: post-update verify result=' . var_export($result, true) . ' wanted=' . ($sanitized_settings['enable_transient_cache'] ?? 'NA') . ' stored=' . $stored_flag . ' raw=' . $raw_flag);
+                Logger::trace('Ace-Redis-Cache: post-update verify result=' . wp_json_encode($result) . ' wanted=' . ($sanitized_settings['enable_transient_cache'] ?? 'NA') . ' stored=' . $stored_flag . ' raw=' . $raw_flag);
             }
 
             // If wanted 1 but stored/raw inconsistent, drive multiple corrective strategies
@@ -874,7 +875,7 @@ class API_Handler {
                 $raw2 = $this->raw_db_get_option(ACEREDIS_SETTINGS_OPTION);
                 $raw2_flag = is_array($raw2) ? ($raw2['enable_transient_cache'] ?? 'MISS') : 'NA';
                 if (defined('WP_DEBUG') && WP_DEBUG) {
-                    Logger::trace('Ace-Redis-Cache: forced-sql transient stored=' . $stored2_flag . ' raw=' . $raw2_flag . ' forced_result=' . var_export($forced_sql, true));
+                    Logger::trace('Ace-Redis-Cache: forced-sql transient stored=' . $stored2_flag . ' raw=' . $raw2_flag . ' forced_result=' . wp_json_encode($forced_sql));
                 }
                 // Step 2: if raw=1 but stored still 0, forcibly delete option and re-add (WordPress core path) to rebuild caches
 
@@ -959,13 +960,14 @@ class API_Handler {
     private function ensure_settings_not_autoloaded() {
         global $wpdb;
         if (!is_object($wpdb)) return;
-        $table = $wpdb->options;
         // Check current autoload status
-        $row = $wpdb->get_row( $wpdb->prepare("SELECT autoload FROM {$table} WHERE option_name = %s LIMIT 1", ACEREDIS_SETTINGS_OPTION) );
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Must read the stored row directly: the cached copy is the thing being checked.
+        $row = $wpdb->get_row( $wpdb->prepare("SELECT autoload FROM {$wpdb->options} WHERE option_name = %s LIMIT 1", ACEREDIS_SETTINGS_OPTION) );
         $before = $row ? $row->autoload : 'NA';
         if ($before !== 'no') {
             // Update autoload to no for any unexpected value (yes/on/true/empty)
-            $wpdb->query( $wpdb->prepare("UPDATE {$table} SET autoload='no' WHERE option_name=%s", ACEREDIS_SETTINGS_OPTION) );
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery -- Flips the autoload flag on this plugin's own option row; the option caches are cleared just below.
+            $wpdb->query( $wpdb->prepare("UPDATE {$wpdb->options} SET autoload='no' WHERE option_name=%s", ACEREDIS_SETTINGS_OPTION) );
             if (function_exists('wp_cache_delete')) {
                 @wp_cache_delete('alloptions', 'options');
                 @wp_cache_delete(ACEREDIS_SETTINGS_OPTION, 'options');
@@ -1004,9 +1006,8 @@ class API_Handler {
     private function raw_db_get_option($option) {
         global $wpdb;
         if (!is_object($wpdb)) return null;
-        $table = $wpdb->options;
-        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared - option name is controlled
-        $row = $wpdb->get_row( $wpdb->prepare("SELECT option_value FROM {$table} WHERE option_name = %s LIMIT 1", $option) );
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Deliberately bypasses the object cache to compare the stored row with the cached value.
+        $row = $wpdb->get_row( $wpdb->prepare("SELECT option_value FROM {$wpdb->options} WHERE option_name = %s LIMIT 1", $option) );
         if (!$row) return null;
         return maybe_unserialize($row->option_value);
     }
@@ -1019,9 +1020,10 @@ class API_Handler {
         if (!is_object($wpdb)) return false;
         $table = $wpdb->options;
         $serialized = maybe_serialize($value);
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery -- Corrective write to this plugin's own option row; the option cache entry is cleared just below.
         $result = $wpdb->update($table, ['option_value' => $serialized], ['option_name' => $option]);
         if (defined('WP_DEBUG') && WP_DEBUG) {
-            Logger::trace('Ace-Redis-Cache: force_update_option_row update result=' . var_export($result, true));
+            Logger::trace('Ace-Redis-Cache: force_update_option_row update result=' . wp_json_encode($result));
         }
         // Bust object cache if present
         if (function_exists('wp_cache_delete')) { @wp_cache_delete($option, 'options'); }

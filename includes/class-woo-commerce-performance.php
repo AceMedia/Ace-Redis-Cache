@@ -41,6 +41,7 @@ class WooCommercePerformance {
     private function apply(): void {
         if ($this->setting('wc_skip_cart_cookies', true)) {
             add_filter('woocommerce_set_cart_cookies', function ($set) {
+                // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Raw request path, only matched against a fixed pattern; never stored or output.
                 $uri = $_SERVER['REQUEST_URI'] ?? '';
                 if (preg_match('#^/(product|product-category|shop|products)(/|$)#i', $uri)) {
                     return false;

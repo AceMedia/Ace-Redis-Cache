@@ -379,10 +379,11 @@ class BlockCache {
                 $cart_empty = WC()->cart->is_empty();
             }
             $this->base_reason = [
-                'method' => $_SERVER['REQUEST_METHOD'] ?? 'GET',
+                'method' => isset($_SERVER['REQUEST_METHOD']) ? sanitize_text_field(wp_unslash($_SERVER['REQUEST_METHOD'])) : 'GET',
                 'cli' => defined('WP_CLI') && WP_CLI,
                 'admin' => is_admin(),
                 'ajax' => wp_doing_ajax(),
+                // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Raw request path, only tested for the REST prefix; never stored or output.
                 'rest' => (defined('REST_REQUEST') && REST_REQUEST) || strpos((string) ($_SERVER['REQUEST_URI'] ?? ''), '/' . rest_get_url_prefix() . '/') !== false,
                 'preview' => is_preview() || is_customize_preview(),
                 'get' => $_GET, // phpcs:ignore WordPress.Security.NonceVerification
@@ -537,6 +538,7 @@ class BlockCache {
     }
 
     private function current_path() {
+        // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Raw request path feeds the cache key, which must match the path as requested; never output.
         $path = wp_parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH);
         return $path ? $path : '/';
     }
@@ -765,7 +767,7 @@ class BlockCache {
         } else {
             $types_in = "'" . implode("','", array_map('esc_sql', array_values(get_post_types(['public' => true])))) . "'";
         }
-        // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- ints and escaped type names only.
+        // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, PluginCheck.Security.DirectDB.UnescapedDBParameter -- Ints and esc_sql()-escaped type names only; the result is stored in the block cache entry being built.
         return array_map('intval', (array) $wpdb->get_col("SELECT ID FROM {$wpdb->posts} WHERE ID IN ($in) AND post_type IN ($types_in)"));
     }
 
@@ -811,7 +813,9 @@ class BlockCache {
                 }
                 $source_block = $inner_block->parsed_block;
                 $inner_block_context = $inner_block->context;
+                // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WordPress core hook, re-fired as core's render_block() does.
                 $inner_block->parsed_block = apply_filters('render_block_data', $inner_block->parsed_block, $source_block, $parent_block);
+                // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WordPress core hook, re-fired as core's render_block() does.
                 $inner_block->context = apply_filters('render_block_context', $inner_block->context, $inner_block->parsed_block, $parent_block);
                 if ($inner_block->context !== $inner_block_context) {
                     $inner_block->refresh_context_dependents();
@@ -824,12 +828,14 @@ class BlockCache {
         }
         global $post;
         $source_block = $parsed_block;
+        // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WordPress core hook, re-fired as core's render_block() does.
         $parsed_block = apply_filters('render_block_data', $parsed_block, $source_block, $parent_block);
         $context = [];
         if ($post instanceof \WP_Post) {
             $context['postId'] = $post->ID;
             $context['postType'] = $post->post_type;
         }
+        // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WordPress core hook, re-fired as core's render_block() does.
         $context = apply_filters('render_block_context', $context, $parsed_block, $parent_block);
         $block = new \WP_Block($parsed_block, $context);
         return $block->render();
@@ -1105,6 +1111,7 @@ class BlockCache {
                 if (PHP_VERSION_ID < 80100) {
                     $styles->setAccessible(true);
                 }
+                // phpcs:ignore WordPress.WP.EnqueuedResourceParameters.MissingVersion -- Inline-only handle with no file, registered exactly as core does; there is no URL to version.
                 wp_register_style('wp-interactivity-router-animations', false);
                 wp_add_inline_style('wp-interactivity-router-animations', $styles->invoke($ia));
                 wp_enqueue_style('wp-interactivity-router-animations');
@@ -1115,6 +1122,7 @@ class BlockCache {
         }
         foreach ((array) ($entry['inline'] ?? []) as $handle => $css) {
             if (!wp_style_is($handle, 'registered')) {
+                // phpcs:ignore WordPress.WP.EnqueuedResourceParameters.MissingVersion -- Inline-only handle with no file, replaying cached inline CSS; there is no URL to version.
                 wp_register_style($handle, false);
             }
             foreach ((array) $css as $chunk) {

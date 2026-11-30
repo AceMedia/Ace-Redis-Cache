@@ -1024,6 +1024,7 @@ class CacheManager {
             '/xmlrpc.php',
         ];
         
+        // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Raw request path, only compared with fixed and configured exclusion patterns; never stored or output.
         $request_uri = $_SERVER['REQUEST_URI'] ?? '';
         
         // Check default exclusions
@@ -1162,6 +1163,7 @@ class CacheManager {
     private function get_cache_expiry() {
         $ttl = $this->settings['ttl_page'] ?? ($this->settings['ttl'] ?? 3600);
 
+        // phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Public read-only request; only checks whether this is a sitemap URL to choose a shorter TTL.
         if (isset($_GET['sitemap']) || strpos($_SERVER['REQUEST_URI'] ?? '', 'sitemap') !== false) {
             $ttl = 300;
         }
@@ -1350,6 +1352,7 @@ class CacheManager {
                 }
                 return null;
             }
+            // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Header only tested for a substring to pick the Content-Encoding; never stored or output.
             if ($for_html && isset($_SERVER['HTTP_ACCEPT_ENCODING']) && strpos($_SERVER['HTTP_ACCEPT_ENCODING'], 'br') !== false) {
                 if (!headers_sent()) {
                     header('Content-Encoding: br');
@@ -1374,6 +1377,7 @@ class CacheManager {
                 }
                 return null;
             }
+            // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Header only tested for a substring to pick the Content-Encoding; never stored or output.
             if ($for_html && isset($_SERVER['HTTP_ACCEPT_ENCODING']) && strpos($_SERVER['HTTP_ACCEPT_ENCODING'], 'gzip') !== false && substr($data, 0, 2) === "\x1f\x8b") {
                 if (!headers_sent()) {
                     header('Content-Encoding: gzip');

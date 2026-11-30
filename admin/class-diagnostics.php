@@ -45,7 +45,7 @@ class Diagnostics {
         $diagnostics[] = "Plugin Version: " . $this->get_plugin_version();
         $diagnostics[] = "WordPress Version: " . get_bloginfo('version');
         $diagnostics[] = "PHP Version: " . PHP_VERSION;
-        $diagnostics[] = "Server: " . ($_SERVER['SERVER_SOFTWARE'] ?? 'Unknown');
+        $diagnostics[] = "Server: " . (isset($_SERVER['SERVER_SOFTWARE']) ? sanitize_text_field(wp_unslash($_SERVER['SERVER_SOFTWARE'])) : 'Unknown');
         $diagnostics[] = "";
         
         // Redis information

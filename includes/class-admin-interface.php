@@ -855,8 +855,8 @@ class AdminInterface {
                 }
             } catch (\Throwable $t) {}
         }
-        if (empty($runtime_stats) && function_exists('wp_cache_get_runtime_stats')) {
-            $tmp_stats = wp_cache_get_runtime_stats();
+        if (empty($runtime_stats) && function_exists('aceredis_oc_get_runtime_stats')) {
+            $tmp_stats = aceredis_oc_get_runtime_stats();
             if (is_array($tmp_stats)) {
                 $runtime_stats = $tmp_stats;
             }
@@ -897,6 +897,7 @@ class AdminInterface {
     }
 
     private function estimate_autoload_size() {
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- One-off diagnostic read of the autoload size for the settings screen; no values interpolated, table name from $wpdb.
         global $wpdb; $row = $wpdb->get_row("SELECT SUM(LENGTH(option_value)) AS sz FROM {$wpdb->options} WHERE autoload='yes'");
         return $row && isset($row->sz) ? (int)$row->sz : 0;
     }

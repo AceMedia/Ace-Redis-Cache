@@ -242,6 +242,7 @@ class AdminAjax {
             $old_settings = SettingsStore::get_settings([]);
             
             // Parse form data
+            // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Serialised settings form; every field is validated and sanitised in validate_settings() just below.
             parse_str(isset($_POST['form_data']) && is_string($_POST['form_data']) ? wp_unslash($_POST['form_data']) : '', $form_data);
             $new_settings = $form_data['aceredis_cache_settings'] ?? [];
             
@@ -528,7 +529,7 @@ class AdminAjax {
             $this->send_response('Unauthorized', false);
             return;
         }
-        $enabled = isset($_POST['enabled']) ? (int) !!$_POST['enabled'] : 1;
+        $enabled = isset($_POST['enabled']) ? (int) (bool) $_POST['enabled'] : 1;
         update_user_meta(get_current_user_id(), 'aceredis_auto_save_enabled', $enabled);
         $this->send_response(['enabled' => $enabled]);
     }

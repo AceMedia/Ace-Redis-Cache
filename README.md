@@ -1,34 +1,69 @@
+<div align="center">
+
 # Ace Redis Cache
 
-[![WordPress](https://img.shields.io/badge/WordPress-5.0%2B-blue.svg)](https://wordpress.org/)
-[![PHP](https://img.shields.io/badge/PHP-7.4%2B-purple.svg)](https://php.net/)
-[![License](https://img.shields.io/badge/License-GPLv2%2B-green.svg)](https://www.gnu.org/licenses/gpl-2.0.html)
-[![Version](https://img.shields.io/badge/Version-0.10.2-orange.svg)](https://github.com/AceMedia/Ace-Redis-Cache)
+### WordPress, answered from memory.
 
-A page cache and object cache for WordPress, backed by Redis or Valkey.
+A free Redis page cache and object cache for WordPress.<br>
+No paid tier, no upsell. It is my way of giving back.
 
-I wrote Ace Redis Cache for the sites I run and I maintain it myself. It stores whole pages and WordPress's object cache in Redis, serves cached pages before WordPress boots, keeps chosen blocks live inside a cached page, and refreshes pages in the background when content changes so visitors are not sent to a cold render.
+<a href="readme.txt"><img alt="Version 0.10.2" src="https://img.shields.io/badge/version-0.10.2-f39510?style=flat-square&labelColor=1b1d1e"></a>
+<a href="https://wordpress.org/"><img alt="WordPress 5.0 or later" src="https://img.shields.io/badge/WordPress-5.0%2B-f39510?style=flat-square&labelColor=1b1d1e"></a>
+<a href="https://www.php.net/"><img alt="PHP 7.4 or later" src="https://img.shields.io/badge/PHP-7.4%2B-f39510?style=flat-square&labelColor=1b1d1e"></a>
+<a href="https://github.com/AceMedia/Ace-Redis-Cache/wiki/Requirements-and-hosting"><img alt="Redis or Valkey required" src="https://img.shields.io/badge/Redis%20or%20Valkey-required-f39510?style=flat-square&labelColor=1b1d1e"></a>
+<a href="LICENSE"><img alt="Licence GPLv2 or later" src="https://img.shields.io/badge/licence-GPLv2%2B-f39510?style=flat-square&labelColor=1b1d1e"></a>
 
-**Full documentation is in the [wiki](https://github.com/AceMedia/Ace-Redis-Cache/wiki).**
+**[Install](https://github.com/AceMedia/Ace-Redis-Cache/wiki/Installation)** · **[Manual](https://github.com/AceMedia/Ace-Redis-Cache/wiki)** · **[Troubleshooting](https://github.com/AceMedia/Ace-Redis-Cache/wiki/Troubleshooting)** · **[FAQ](https://github.com/AceMedia/Ace-Redis-Cache/wiki/FAQ)**
 
-## What it does
+</div>
 
-- **Page cache.** Guest page views are stored in Redis and replayed. With the early-serve switch on, a hit is answered by the `advanced-cache.php` drop-in before WordPress loads.
-- **Object cache.** An `object-cache.php` drop-in keeps WordPress's object cache and transients in Redis, with a size guard, a maximum lifetime and a flush that is a single counter increment, not a scan.
-- **Live blocks inside cached pages.** Blocks you name are cut out of the stored page and rendered fresh on each hit, with an optional short microcache.
-- **Block cache.** The rendered HTML of expensive blocks (query loops, latest posts, WooCommerce product grids) is stored and replayed with the scripts, styles and state it needs. Off by default.
-- **Logged-in page cache.** Signed-in visitors can share a cached copy per group, with the toolbar and every nonce swapped for their own. Off by default.
-- **Refresh, not wipe.** Saving a post recaches the pages it appears on. Stale copies keep being served while one background refresher re-renders them.
-- **Varnish aware.** Every purge is mirrored to a Varnish in front of the site, so the two layers agree.
-- **WooCommerce aware.** Basket, checkout and account pages are never cached, and anyone with something in their basket gets live pages.
-- **Multisite.** Network activate it and the settings live at network level.
-- **No telemetry.** The plugin talks to the Redis server you configure, to a Varnish you run, and to your own site when warming pages. Nothing else.
+---
 
-## Tested at scale
+I wrote Ace Redis Cache for the sites I run, and I maintain it myself. It keeps finished pages and WordPress's object cache in Redis, answers cached pages before WordPress has even loaded, and refreshes pages in the background when content changes, so visitors are never queued behind a rebuild.
+
+Everything is in the free plugin. There is no licence key, no account and no telemetry.
+
+## One plugin, two caches, three ways a page comes back
+
+| | What the visitor gets | What it costs you |
+|---|---|---|
+| **Hit** | The stored page, straight from Redis | Almost nothing. With early serve on, WordPress never boots. |
+| **Stale** | The stored page, at once, while a new copy is built behind the scenes | One background render, however many visitors arrive |
+| **Miss** | A freshly rendered page, which is then stored | One full render, helped by the object cache |
+
+The **page cache** stores whole pages. The **object cache** stores the posts, terms, options and transients WordPress would otherwise fetch again on every request. Use either, or both.
+
+## Where it parts company with other page caches
+
+**Signed-in visitors get cached pages too.** Most page caches stop at the login cookie. Switch this on and each visitor group shares its own stored copy, with the toolbar rendered fresh and every nonce replaced for the person viewing. [Logged-in page cache](https://github.com/AceMedia/Ace-Redis-Cache/wiki/Logged-in-page-cache)
+
+**Stale pages are served while they refresh.** An edit refreshes pages rather than wiping them. Visitors keep getting the stored copy while the replacement is built in the background, so nobody queues behind a rebuild. [Purging and refresh](https://github.com/AceMedia/Ace-Redis-Cache/wiki/Purging-and-refresh)
+
+**Drop-ins that step aside.** If Redis cannot be reached or a read fails, the page renders normally and the cache stays out of the way. A cache fault should never become a white screen. [Drop-ins](https://github.com/AceMedia/Ace-Redis-Cache/wiki/Drop-ins)
+
+**At home on managed Redis.** TLS, Valkey, and cluster-mode services such as ElastiCache Serverless. Connection settings can live in `wp-config.php`, so they deploy with your code. [Requirements and hosting](https://github.com/AceMedia/Ace-Redis-Cache/wiki/Requirements-and-hosting)
+
+## What is in the box
+
+| | |
+|---|---|
+| **Live blocks** | Choose blocks to render fresh inside a cached page, with an optional short microcache |
+| **Block cache** | Reuse the rendered HTML of expensive blocks (query loops, latest posts, product grids) with their scripts, styles and state |
+| **WooCommerce awareness** | Basket, checkout and account pages are never cached. Anyone with something in their basket gets live pages. Catalogue changes trigger refreshes. |
+| **Varnish support** | Every purge is mirrored to a Varnish in front of the site, and a background refresh clears that page there too |
+| **Bounded object caching** | A size guard and a maximum lifetime keep stored objects in check. A flush is one counter increment, never a scan of the database. |
+| **Minification and compression** | Optional HTML minification, Brotli or gzip for stored pages, and browser cache headers |
+| **Diagnostics and WP-CLI** | A connection test, response headers that say what happened to each request, and commands for block cache figures and autoloaded options |
+| **Multisite** | Network activate it and the settings live at network level |
+| **No telemetry** | It talks to the Redis you configure, a Varnish you run, and your own site when warming pages. Nothing is sent to me. |
+
+Optional layers stay off until you enable them.
+
+## Shaped by very busy weekends
 
 Ace Redis Cache has been in production for four years. It runs across client sites that handle hundreds of millions of hits over single busy weekends, on managed Redis services as well as a Redis on the same machine. Most of what is in the changelog came from something that happened under that traffic: a flush that blocked Redis, a purge that sent every visitor to a cold render, a cluster endpoint that refused a multi-key read. Each one was fixed in the plugin and stays fixed for everyone.
 
-## Requirements
+## What it needs
 
 | Need | Detail |
 |---|---|
@@ -48,7 +83,7 @@ No Redis account comes with the plugin. If your host does not offer Redis, you w
 4. Tick **Enable Cache**. A fresh install starts with caching off, so nothing happens until you do.
 5. On the **Caching** tab choose what to cache: the page cache, the object cache and the transient cache each have their own switch and lifetime.
 6. Add `define('WP_CACHE', true);` to `wp-config.php` so WordPress loads the page cache drop-in.
-7. Load a page twice while signed out and look for `X-AceRedisCache: HIT` on the second response.
+7. Load a page a few times while signed out and look for `X-AceRedisCache: HIT`. With the transient cache on the second response is a hit; with it off a page is stored on its second view (`MISS; reason=first_view` on the first), so the third is.
 
 The plugin installs and updates its two drop-ins itself: `wp-content/advanced-cache.php` when the page cache is on, and `wp-content/object-cache.php` when the transient cache is on. It never overwrites a drop-in that belongs to something else, and it leaves symlinks alone. If your deploy process builds `wp-content` from version control, copy both files from `assets/dropins/` as part of the deploy.
 
@@ -88,6 +123,8 @@ All optional. The drop-ins run before WordPress has read its settings, so anythi
 | `ACEREDIS_VERIFY_TLS` | Verify the server certificate on object cache TLS connections. |
 | `ACEREDIS_TIMEOUT`, `ACEREDIS_READ_TIMEOUT` | Connect and read timeouts in seconds. Default 0.5 each. |
 | `ACEREDIS_OP_TIMEOUT`, `ACEREDIS_MAX_RETRIES` | Time allowed per Redis operation (0.5) and attempts (2) inside the plugin. |
+| `ACEREDIS_SKIP_CONNECTION_TEST` | `true` lets the settings be saved with the cache on without testing the connection first, for hosts where wp-admin cannot reach Redis but the front end can. |
+| `ACEREDIS_DISABLED` | `true` is the emergency off switch: the plugin opens no Redis connection and registers no caching hooks, `object-cache.php` hands over to WordPress's own in-memory cache and `advanced-cache.php` returns at once. The settings screen still loads and says the switch is set. |
 | `ACEREDIS_PAGE_HOST`, `ACEREDIS_PAGE_PORT`, `ACEREDIS_PAGE_PASSWORD`, `ACEREDIS_PAGE_DB` | Point the page cache drop-in at a different Redis from the object cache. Use `'tls://host'` for TLS. |
 
 **Page cache**
@@ -103,6 +140,9 @@ All optional. The drop-ins run before WordPress has read its settings, so anythi
 | `ACEREDIS_BLOCK_CACHE` | `true` or `false` overrides the block cache setting. |
 | `ACEREDIS_VARNISH` | `true`, `false` or `'auto'` (default). |
 | `ACEREDIS_VARNISH_HOST` | `'host:port'` of the Varnish to purge. Default `127.0.0.1:6081`. |
+| `ACEREDIS_CONDITIONAL` | `false` stops page cache hits answering `If-None-Match` and `If-Modified-Since` with `304 Not Modified`. |
+| `ACEREDIS_BACKGROUND_LOCK` | Path of a lock file shared by every site on a server, so background page warming takes turns. Unset by default. |
+| `ACEREDIS_DEBUG_TRACE` | `true` (with `WP_DEBUG`) writes the plugin's internal trace lines to debug.log. Off by default; real problems are logged under `WP_DEBUG` either way. |
 
 **Object cache**
 
@@ -126,7 +166,8 @@ The full list, with the filters that do the same job, is in [Constants and filte
 
 | Header | Values |
 |---|---|
-| `X-AceRedisCache` | `HIT`, `HIT-COMPRESSED`, `HIT (advcache)`, `HIT (advcache, stale)`, `MISS`, or `BYPASS` followed by `private`, `donotcachepage`, `param`, `preview` or `crawler`. |
+| `X-AceRedisCache` | `HIT`, `HIT-COMPRESSED`, `HIT (advcache)`, `HIT (advcache, stale)`, `MISS`, or `BYPASS`. When a page was not cached the value ends with why, for example `BYPASS; reason=logged_in` or `MISS; reason=empty_main`. |
+| `ETag` | Names the stored copy on a page cache hit. Send it back in `If-None-Match` for a `304 Not Modified` with no body. `Last-Modified` is added when Browser Cache Headers is on. |
 | `X-Ace-Early` | What the drop-in did before WordPress loaded: `HIT`, `HIT stale`, `MISS` with a reason (`no-connection`, `no-tokens`, `no-key`, `dynamic` and others) or `BYPASS` with a reason. Ends `; dark-launch` when `ACEREDIS_EARLY_SERVE` is not set. |
 | `X-AceRedisCache-Variant` | The signed-in group a logged-in copy belongs to. |
 | `X-AceRedisCache-Skip` | Why a signed-in response was not stored. |
@@ -134,6 +175,10 @@ The full list, with the filters that do the same job, is in [Constants and filte
 | `Cache-Control`, `Expires`, `Vary: Cookie` | Sent on hits when Browser Cache Headers is on. |
 
 With "cache meta headers" switched on you also get `X-AceRedisCache-Age`, `Age`, `X-AceRedisCache-TTL-Remaining`, `X-AceRedisCache-Orig-TTL`, `X-AceRedisCache-Compression` and the `X-AceRedisCache-Dynamic-*` counters. See [Response headers](https://github.com/AceMedia/Ace-Redis-Cache/wiki/Response-headers).
+
+`BYPASS` reasons (the cache was not used): `logged_in`, `cookie`, `query_string`, `excluded_path`, `method`, `crawler`, `preview`, `private_response`, `donotcachepage`, `warming`, `redis_unavailable`, `outage_recovery`.
+
+`MISS` reasons (rendered but not stored): `first_view`, `empty_main`, `empty_body`, `is_404`, `status_not_200`, `is_search`, `is_feed`, `protected_post`, `host_mismatch`, `ip_host`, `local_dev_asset_reference`, plus any a site adds with the `aceredis_page_store_block_reason` filter. Each one is explained in the plugin's readme.txt. Return false from the `aceredis_expose_bypass_reason` filter to leave reasons out.
 
 To skip the page cache for one request, add `?aceredis_nocache=1`.
 
@@ -200,8 +245,12 @@ Sources for the admin scripts and styles are in `assets/src`. `bin/build-release
 
 Every release is described in [`readme.txt`](readme.txt).
 
-## Licence
+## Free. All of it.
 
-GPLv2 or later. See [LICENSE](LICENSE).
+GPLv2 or later, with nothing held back for a paid version. See [LICENSE](LICENSE).
 
-Written and maintained by Shane Rounce at [AceMedia](https://acemedia.ninja).
+<div align="center">
+
+Written and maintained by Shane Rounce at <a href="https://acemedia.ninja">AceMedia</a>.
+
+</div>

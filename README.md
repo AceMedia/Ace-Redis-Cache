@@ -7,9 +7,9 @@
 A free Redis page cache and object cache for WordPress.<br>
 No paid tier, no upsell. It is my way of giving back.
 
-<a href="readme.txt"><img alt="Version 0.10.4" src="https://img.shields.io/badge/version-0.10.4-f39510?style=flat-square&labelColor=1b1d1e"></a>
+<a href="readme.txt"><img alt="Version 0.10.5" src="https://img.shields.io/badge/version-0.10.5-f39510?style=flat-square&labelColor=1b1d1e"></a>
 <a href="https://wordpress.org/"><img alt="WordPress 5.0 or later" src="https://img.shields.io/badge/WordPress-5.0%2B-f39510?style=flat-square&labelColor=1b1d1e"></a>
-<a href="https://www.php.net/"><img alt="PHP 7.4 or later" src="https://img.shields.io/badge/PHP-7.4%2B-f39510?style=flat-square&labelColor=1b1d1e"></a>
+<a href="https://www.php.net/"><img alt="PHP 7.4 to 8.6" src="https://img.shields.io/badge/PHP-7.4%20to%208.6-f39510?style=flat-square&labelColor=1b1d1e"></a>
 <a href="https://github.com/AceMedia/Ace-Redis-Cache/wiki/Requirements-and-hosting"><img alt="Redis or Valkey required" src="https://img.shields.io/badge/Redis%20or%20Valkey-required-f39510?style=flat-square&labelColor=1b1d1e"></a>
 <a href="LICENSE"><img alt="Licence GPLv2 or later" src="https://img.shields.io/badge/licence-GPLv2%2B-f39510?style=flat-square&labelColor=1b1d1e"></a>
 
@@ -67,7 +67,7 @@ Ace Redis Cache has been in production for four years. It runs across client sit
 
 | Need | Detail |
 |---|---|
-| PHP | 7.4 or later. Tested up to PHP 8.6. |
+| PHP | 7.4 is the oldest version supported. The newest, PHP 8.6, is supported too, along with everything in between. |
 | WordPress | 5.0 or later for the object and transient caches. The page cache and HTML minification need WordPress 6.9 or later. The block cache needs 6.5 or later. |
 | PHP Redis extension | `phpredis` (`ext-redis`). Without it the plugin shows a notice and serves every request uncached, and the cache cannot be switched on until a connection test passes. |
 | A Redis server | Redis or Valkey that your web server can reach: on the same machine, on your network, or a managed service such as Amazon ElastiCache. TLS and cluster-mode endpoints are supported. |
@@ -185,22 +185,40 @@ To skip the page cache for one request, add `?aceredis_nocache=1`.
 ## WP-CLI
 
 ```bash
-wp aceredis block-cache stats --days=7
+wp aceredis status
 ```
 
 ```bash
-wp aceredis block-cache flush
+wp aceredis flush --pages
 ```
 
 ```bash
-wp aceredis autoload-top
+wp aceredis purge https://example.com/pricing/
 ```
 
 ```bash
-wp aceredis trim-autoload --names=option_one,option_two
+wp aceredis warm https://example.com/news/
 ```
 
-`block-cache stats` also takes `--format=json`. `autoload-top` lists the 20 largest autoloaded options, and `trim-autoload` stops the named ones autoloading (core's own essentials are refused). See [WP-CLI](https://github.com/AceMedia/Ace-Redis-Cache/wiki/WP-CLI).
+```bash
+wp aceredis dropin install all
+```
+
+| Command | Does |
+|---|---|
+| `status [--format=json]` | Whether the cache is on, whether Redis answers, and the state of each drop-in. Exits with an error when the cache is on but Redis is not answering. |
+| `flush [--pages] [--objects] [--blocks]` | Flushes this site's cached data. With no option, everything. |
+| `purge <url>...` | Deletes the stored copies of pages |
+| `warm [<url>...] [--mark-only]` | Refreshes pages in place. With no URL, the home page. |
+| `dropin status\|install\|remove [object\|advanced\|all]` | Manages the plugin's own drop-ins |
+| `enable [--skip-test]`, `disable` | Switches the cache on or off |
+| `settings export [<file>] [--with-password]`, `settings import <file> [--dry-run]` | Copies settings between sites |
+| `block-cache stats\|flush` | Block cache figures and flush |
+| `autoload-top`, `trim-autoload --names=...` | Lists the largest autoloaded options, and stops named ones autoloading |
+
+On multisite add `--url=` for the site you mean. See [WP-CLI](https://github.com/AceMedia/Ace-Redis-Cache/wiki/WP-CLI).
+
+The plugin also reports to **Tools > Site Health**, and settings can be exported and imported from the Diagnostics tab.
 
 ## For developers
 
@@ -216,6 +234,11 @@ do_action( 'aceredis_cache_purge_url', home_url( '/news/' ) );
 
 // Opt a custom route into the page cache before it prints anything.
 do_action( 'aceredis_start_page_cache' );
+
+// Keep an object cache group of your own in Redis.
+if ( function_exists( 'aceredis_add_persistent_groups' ) ) {
+	aceredis_add_persistent_groups( array( 'my_group' ) );
+}
 ```
 
 HTML rewrites that must survive a cache hit belong on WordPress's `wp_template_enhancement_output_buffer` filter, not in an output buffer of your own: the page is stored from that filter.

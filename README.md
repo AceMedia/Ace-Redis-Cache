@@ -10,7 +10,7 @@
 
 # Ace Redis Cache
 
-<a href="readme.txt"><img alt="Version 0.13.0" src="https://img.shields.io/badge/version-0.13.0-f39510?style=flat-square&labelColor=1b1d1e"></a>
+<a href="readme.txt"><img alt="Version 0.13.1" src="https://img.shields.io/badge/version-0.13.1-f39510?style=flat-square&labelColor=1b1d1e"></a>
 <a href="https://wordpress.org/"><img alt="WordPress 5.0 or later" src="https://img.shields.io/badge/WordPress-5.0%2B-f39510?style=flat-square&labelColor=1b1d1e"></a>
 <a href="https://www.php.net/"><img alt="PHP 7.4 to 8.6" src="https://img.shields.io/badge/PHP-7.4%20to%208.6-f39510?style=flat-square&labelColor=1b1d1e"></a>
 <a href="https://github.com/AceMedia/Ace-Redis-Cache/wiki/Requirements-and-hosting"><img alt="Redis recommended" src="https://img.shields.io/badge/Redis-recommended-f39510?style=flat-square&labelColor=1b1d1e"></a>
@@ -36,7 +36,13 @@ Everything is in the free plugin. There is no premium version, no licence key an
 
 The **page cache** stores whole pages. The **object cache** stores the posts, terms, options and transients WordPress would otherwise fetch again on every request. Use either, or both.
 
-## What’s new in 0.13.0
+## What’s new in 0.13.1
+
+In the Varnish settings, **Public edge fragments** controls assembly of registered public text. Existing token-configured sites keep their behaviour on upgrade. [Varnish setup](examples/public-fragments.md)
+
+The [next-post browser benchmark](tests/navigation-benchmark/README.md) compares predicted hits and misses against WordPress's normal speculation rules. It records navigation timing and transferred bytes so an unused prefetch counts towards the cost.
+
+## What changed in 0.13.0
 
 - **Redis diagnostics.** Site Health and the status ability report Redis server hits, misses, memory, key counts and the circuit breaker. Administrators can set the object cache preference through the WordPress Abilities API.
 - **Varnish.** A registered, context-independent dynamic block can keep its wrapper while Varnish refreshes its public text separately. [Configuration and example](examples/public-fragments.md)

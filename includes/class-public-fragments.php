@@ -8,18 +8,30 @@ final class PublicFragments {
     private const PATH = '/aceredis-public-fragment/';
     private static $registry;
     private static $blocks = [];
+    private static $active = false;
     public static $private_request = false;
 
-    public static function boot() {
-        if (!defined('ACEREDIS_PUBLIC_ESI_TOKEN') || !is_string(ACEREDIS_PUBLIC_ESI_TOKEN) || strlen(ACEREDIS_PUBLIC_ESI_TOKEN) < 32) {
+    public static function has_token() {
+        return defined('ACEREDIS_PUBLIC_ESI_TOKEN') && is_string(ACEREDIS_PUBLIC_ESI_TOKEN) && strlen(ACEREDIS_PUBLIC_ESI_TOKEN) >= 32;
+    }
+
+    /** Token-configured sites retain their opt-in until an explicit setting is saved. */
+    public static function enabled(array $settings) {
+        return self::has_token() && (!isset($settings['enable_esi']) || filter_var($settings['enable_esi'], FILTER_VALIDATE_BOOLEAN));
+    }
+
+    public static function boot(array $settings = []) {
+        self::$active = self::enabled($settings);
+        if (!self::has_token()) {
             return;
         }
         if (self::credentials()) {
             self::$private_request = true;
             add_action('send_headers', 'nocache_headers', PHP_INT_MAX);
         }
-        add_filter('render_block', [__CLASS__, 'mark_public_block'], 20, 2);
         add_action('parse_request', [__CLASS__, 'endpoint'], 1);
+        if (!self::$active) { return; }
+        add_filter('render_block', [__CLASS__, 'mark_public_block'], 20, 2);
         if (isset($_SERVER['HTTP_X_ACEREDIS_ESI']) && hash_equals(ACEREDIS_PUBLIC_ESI_TOKEN, wp_unslash((string) $_SERVER['HTTP_X_ACEREDIS_ESI'])) && self::guest_request()) {
             // The page store holds ordinary inline HTML. Only the outgoing Varnish response
             // is transformed, after ARC has served a stored page or captured a fresh render.
@@ -60,7 +72,7 @@ final class PublicFragments {
         $item = self::registry()[$name] ?? null;
         if (!$item) { return ''; }
         $text = esc_html((string) call_user_func($item['text']));
-        if (!defined('ACEREDIS_PUBLIC_ESI_TOKEN') || strlen((string) ACEREDIS_PUBLIC_ESI_TOKEN) < 32 || !self::guest_request()) { return $text; }
+        if (!self::$active || !self::guest_request()) { return $text; }
         return '<span data-aceredis-public-fragment="' . esc_attr($name) . '">' . $text . '</span>';
     }
 
@@ -106,7 +118,7 @@ final class PublicFragments {
         $prefix = self::prefix();
         if (strpos($uri, $prefix) !== 0) { return; }
         $name = substr($uri, strlen($prefix));
-        $item = self::registry()[$name] ?? null;
+        $item = self::$active ? (self::registry()[$name] ?? null) : null;
         if (!$item || !self::guest_request() || is_user_logged_in()) {
             status_header(404);
             nocache_headers();

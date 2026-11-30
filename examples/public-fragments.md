@@ -2,6 +2,8 @@
 
 Configure the Varnish backend and canonical host in `public-fragments.vcl`. Set the same dedicated random token of at least 32 bytes in that configuration and in the `ACEREDIS_PUBLIC_ESI_TOKEN` string constant in wp-config.php. Restrict access to the origin. The PURGE ACL must admit only the actual origin. If public traffic reaches Varnish through another loopback proxy, reject public PURGE requests there as well. For a subdirectory installation, include its path before `/aceredis-public-fragment/` in the VCL. Only enable public caching on pages already safe for every guest.
 
+In ARC's **Varnish** settings, select **Serve registered public text fragments through Varnish ESI** (`enable_esi`). Sites upgrading from token-only configuration retain their previous behaviour until an explicit value is saved. A site without a valid token cannot serve fragments, even with the setting on. To turn off assembly, clear the checkbox and save. ARC queues a site ban with its Varnish bridge. Check the Varnish status or purge existing shells and fragments at the proxy if the bridge cannot reach it. The origin then serves ordinary inline text.
+
 Register a short lowercase slug, a positive lifetime in seconds (capped at 3,600), and a callback that returns public plain text. Template code prints the escaped result.
 
 ```php

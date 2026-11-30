@@ -447,7 +447,7 @@ class AceRedisCache {
         // Keep a Varnish in front of the site in step with page-cache purges (no-op without one).
         VarnishBridge::configure((array) $this->settings);
         VarnishBridge::boot();
-        PublicFragments::boot();
+        PublicFragments::boot((array) $this->settings);
         // Optional Cloudflare purge: does nothing unless switched on with a token and a zone.
         CloudflarePurge::configure((array) $this->settings);
         CloudflarePurge::boot();
@@ -5296,6 +5296,11 @@ class AceRedisCache {
 
         // Reinitialize components with new settings.
         $this->init_components();
+        // Retire assembled shells even when Redis is unavailable to process the page clear.
+        $prior = is_string($old_value) ? json_decode($old_value, true) : $old_value;
+        if (PublicFragments::enabled((array) $prior) !== PublicFragments::enabled($this->settings)) {
+            VarnishBridge::ban_site();
+        }
         // Schedule or remove the warmer's cron to match the saved settings.
         CacheWarmer::sync((array) $this->settings);
 

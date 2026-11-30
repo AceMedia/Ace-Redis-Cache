@@ -24,6 +24,7 @@ class SettingsExtras {
             + CloudflarePurge::default_settings()
             + CacheWarmer::default_settings()
             + ResourceHints::defaults()
+            + ['enable_esi' => null] // Unset on upgrades: keep the existing token opt-in.
             + OfflinePage::defaults()
             + Backend::defaults();
     }
@@ -59,6 +60,7 @@ class SettingsExtras {
             CloudflarePurge::sanitize_settings($input, $existing),
             CacheWarmer::sanitize_settings($input),
             ResourceHints::sanitize($input),
+            isset($input['enable_esi']) ? ['enable_esi' => filter_var($input['enable_esi'], FILTER_VALIDATE_BOOLEAN)] : [],
             OfflinePage::sanitize($input),
             Backend::sanitize($input, $existing)
         );

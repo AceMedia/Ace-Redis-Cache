@@ -923,6 +923,14 @@ class VarnishBridge {
                     </div>
                 </div>
                 <div class="setting-row">
+                    <div class="setting-label"><label for="aceredis_enable_esi"><?php esc_html_e('Public edge fragments', 'ace-redis-cache'); ?></label></div>
+                    <div class="setting-field">
+                        <input type="hidden" name="aceredis_cache_settings[enable_esi]" value="0" />
+                        <label><input type="checkbox" id="aceredis_enable_esi" name="aceredis_cache_settings[enable_esi]" value="1" <?php checked($settings['enable_esi'] ?? PublicFragments::has_token()); ?> /> <?php esc_html_e('Serve registered public text fragments through Varnish ESI', 'ace-redis-cache'); ?></label>
+                        <p class="description"><?php esc_html_e('Requires matching Varnish configuration and ACEREDIS_PUBLIC_ESI_TOKEN in wp-config.php. Private and signed-in requests bypass shared fragments.', 'ace-redis-cache'); ?></p>
+                    </div>
+                </div>
+                <div class="setting-row">
                     <div class="setting-label"><?php esc_html_e('Check and flush', 'ace-redis-cache'); ?></div>
                     <div class="setting-field">
                         <p>

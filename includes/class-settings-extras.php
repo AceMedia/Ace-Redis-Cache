@@ -23,6 +23,7 @@ class SettingsExtras {
             + VarnishBridge::default_settings()
             + CloudflarePurge::default_settings()
             + CacheWarmer::default_settings()
+            + ResourceHints::defaults()
             + Backend::defaults();
     }
 
@@ -56,6 +57,7 @@ class SettingsExtras {
             VarnishBridge::sanitize_settings($input),
             CloudflarePurge::sanitize_settings($input, $existing),
             CacheWarmer::sanitize_settings($input),
+            ResourceHints::sanitize($input),
             Backend::sanitize($input, $existing)
         );
     }

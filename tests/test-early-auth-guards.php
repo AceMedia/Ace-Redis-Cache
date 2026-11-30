@@ -18,6 +18,10 @@ $cases = [
 foreach (['wordpress_logged_in_test', 'wordpress_sec_test', 'wordpressuser_test', 'wp-postpass_test', 'comment_author_test', 'wp_woocommerce_session_test'] as $cookie) {
     $cases[] = [[$cookie => 'fixture'], 'GET', '/', [], true];
 }
+foreach (['preview' => 'true', 'customize_changeset_uuid' => 'test', 'context' => 'edit'] as $key => $value) {
+    $cases[] = [[], 'GET', '/?' . $key . '=' . $value, [$key => $value], true];
+}
+$cases[] = [[], 'GET', '/?context=view', ['context' => 'view'], false];
 $cases[] = [[], 'POST', '/', [], true];
 $cases[] = [[], 'GET', '/wp-json/private/v1/me', [], true];
 $cases[] = [[], 'GET', '/?rest_route=/private/v1/me', ['rest_route' => '/private/v1/me'], true];

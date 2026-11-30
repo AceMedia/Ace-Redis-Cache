@@ -1756,6 +1756,12 @@ if (!class_exists('AceRedisApcuStore', false)) {
         }
     };
 
+    // Unsaved previews and editor renders must reach WordPress even when query parameters are ignored in cache keys.
+    if (isset($_GET['preview']) || isset($_GET['customize_changeset_uuid']) || (isset($_GET['context']) && 'edit' === $_GET['context'])) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Read-only classification before WordPress loads; only presence and a fixed literal are compared.
+        $aceredis_bypass('preview');
+        return;
+    }
+
     // Primers and refreshers must reach WordPress so it re-renders and re-stores the page.
     if (!empty($_SERVER['HTTP_X_ACEREDIS_PRIME']) || !empty($_SERVER['HTTP_X_ACEREDIS_SITEMAP_PRIME']) || !empty($_SERVER['HTTP_X_ACEREDIS_REFRESH'])) {
         return;
@@ -2022,6 +2028,15 @@ if (!class_exists('AceRedisApcuStore', false)) {
         $suffix = $redis->get($token_ns . 'suffix');
         if ($site_version === false || $suffix === false) {
             $emit('MISS no-tokens');
+            return;
+        }
+
+        // Only Lens pages carry a media revision. An older in-flight writer can republish its
+        // suffix after a batch edit; compare it with the independent current revision before use.
+        if (strpos((string) $suffix, 'arcimg-') !== false
+            && preg_match('/(?:^|:)arcimg-([0-9a-f]{32})-(0|[0-9a-f]{32})(?:$|:)/', $suffix, $image_revision)
+            && (string) $redis->get('page_cache_meta:page_cache:arcimg-' . $image_revision[1] . ':' . $host . ':v1:gen') !== $image_revision[2]) {
+            $emit('MISS image-revision');
             return;
         }
 

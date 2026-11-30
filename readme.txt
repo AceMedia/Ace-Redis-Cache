@@ -4,7 +4,7 @@ Tags: cache, redis, performance, object cache, page cache
 Requires at least: 5.0
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 0.11.0
+Stable tag: 0.11.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -60,7 +60,7 @@ The `X-AceRedisCache` response header says. A page served from the cache is `HIT
 * `excluded_path`: basket, checkout and account pages, sitemaps and any path a site excludes.
 * `method`: not a GET request.
 * `crawler`: a search crawler on a route the site renders differently for crawlers.
-* `preview`: a preview or the Customizer.
+* `preview`: a preview, the Customizer or an editor request with `?context=edit`.
 * `private_response`: the response is marked private, no-store or no-cache.
 * `donotcachepage`: a plugin set `DONOTCACHEPAGE` for this page.
 * `warming`: the short pause after a post is saved.
@@ -140,6 +140,14 @@ Yes. When a page is cleared from the page cache the same page is banned in Varni
 
 Yes. Turn on Cache tag headers and every cached page is sent with `Cache-Tag` and `Surrogate-Key` headers naming the post, its type, its terms and its author, or for a listing the archive and each post it shows, plus one tag for the whole site. When a post changes, the plugin fires the `aceredis_cache_tags_invalidated` action with the tags for that post and the listings that may show it, so an integration can purge exactly those. Tags start with a short code for the site, so two sites behind one edge cache never share a tag. A separate switch sends `CDN-Cache-Control` with the shared lifetime. Both are off by default and neither contacts an outside service.
 
+= Can I use Ace Image Enhancer with Redis? =
+
+Yes. Under Caching, Image optimisation shows whether Ace Image Enhancer is active or installed. I can open its settings under Media, activate an installed copy, or follow the product link to get its ZIP and use WordPress's Upload Plugin screen. WordPress checks my permissions. Image Enhancer converts images to WebP or AVIF. ARC refreshes cached markup when the selected format or an existing image changes.
+
+= How do I use browser resource hints? =
+
+On the Caching tab, switch on Browser resource hints. On WordPress 6.1 or later with a block theme, I look for the local WOFF2 face matching the theme's default body font, style and weight. If the theme already preloads a font I leave that choice alone. For asset hosts, enter the HTTPS hostnames you approve, highest priority first. WordPress already supplies DNS hints for queued external assets. ARC adds a preconnect for up to two listed hosts that actually have assets queued on that page. Clear existing cached pages before comparing the browser Network waterfall on a fresh visit.
+
 = Does the plugin clear Cloudflare's cache? =
 
 Only if you ask it to. In the Cloudflare section of the Caching tab, switch the integration on and enter your zone ID and an API token that has the Cache Purge permission for that zone (add Zone Read if you want the Test button to confirm the zone). From then on, whenever the plugin invalidates pages it asks Cloudflare to purge the same URLs, or the same cache tags when cache tag headers are on, and a full clear purges everything Cloudflare holds for your hostname. It never purges the whole zone unless you allow it with a filter, because a zone can hold other sites. Nothing is sent to Cloudflare while the integration is switched off.
@@ -157,6 +165,13 @@ Yes, from 0.10.8. On the Connection tab enter your sentinels (one host:port per 
 It works with managed services that present a cluster behind a single address, because every command the plugin sends names one key. A self-managed cluster, where the client has to follow redirects between nodes, is supported from 0.11.0: list some of its nodes in the Redis Cluster nodes setting.
 
 == Changelog ==
+
+= 0.11.1 =
+* The Caching tab recognises Ace Image Enhancer and offers the appropriate settings, activation or download link. Its image conversion can now work alongside ARC's page cache.
+* I added optional browser resource hints. ARC can preload the theme's local body font and prioritise connections to two approved HTTPS asset hosts. The feature is off by default.
+* A site page flush now removes the stored page timestamps alongside the pages, including after a Redis outage.
+* I now bypass the early page cache for previews, Customizer changesets and editor requests with `?context=edit`. The same editor rule applies after WordPress loads.
+* When I prime OPcache, the plugin skips files PHP has already loaded, cached files and duplicate paths to the same file. The REST response lists the files it actually compiled.
 
 = 0.11.0 =
 * Redis is now optional. A site without Redis can cache in the server's own memory with APCu, chosen on the settings screen or offered when no Redis answers at set-up. It works on one server only and starts empty after PHP restarts, so Redis is still what I recommend.
@@ -324,4 +339,4 @@ Cloudflare (optional, off by default). This plugin can ask Cloudflare to clear i
 
 OPcache command line commands send a signed request to this site's own address, so that the web server acts on its own OPcache. Nothing is sent anywhere else.
 
-JavaScript and CSS sources are included under assets/src. The source repository includes package.json and webpack.config.js for rebuilding the distributed assets with npm ci and npm run build.
+JavaScript and CSS sources are included under assets/src. The [source for this release](https://github.com/AceMedia/Ace-Redis-Cache/tree/v0.11.1) includes package.json and webpack.config.js for rebuilding the distributed assets with npm ci and npm run build.

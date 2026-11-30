@@ -141,7 +141,7 @@ class CacheManager {
             }
         }
         foreach (array_unique(array_filter($hosts)) as $host) {
-            foreach ([$this->cache_prefix, $this->minified_cache_prefix, 'ace:1:fresh:' . $this->cache_prefix] as $prefix) {
+            foreach ([$this->cache_prefix, $this->minified_cache_prefix, 'page_cache_meta:' . $this->cache_prefix, 'ace:1:fresh:' . $this->cache_prefix] as $prefix) {
                 $this->delete_keys_non_blocking($this->scan_keys($prefix . '*:' . $host . ':v*'));
             }
         }

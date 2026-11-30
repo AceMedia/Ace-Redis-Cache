@@ -451,6 +451,10 @@ class AceRedisCache {
         CloudflarePurge::boot();
         // Optional cache warmer (#5): off unless warm_enabled is set; keeps its cron in step.
         CacheWarmer::boot((array) $this->settings);
+        ResourceHints::boot((array) $this->settings);
+        if (!empty($this->settings['enabled']) && !empty($this->settings['enable_page_cache'])) {
+            ImageCompanion::boot($this->cache_manager, $this->settings);
+        }
         // OPcache: drop changed files after an update, and the background warm. Both check the
         // OPcache helpers setting themselves.
         add_action('upgrader_process_complete', [OpcacheHelper::class, 'on_upgrader_complete'], 10, 2);
@@ -1489,7 +1493,7 @@ class AceRedisCache {
             return; // don't start buffering or touch cache
         }
         // Previews and the Customizer show unsaved changes: never serve or store them.
-        if (\is_preview() || \is_customize_preview() || isset($_GET['preview']) || isset($_GET['customize_changeset_uuid'])) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Anonymous front-end page view: the query flag is only tested to decide whether the page may be cached, nothing is changed, so a nonce does not apply.
+        if (\is_preview() || \is_customize_preview() || isset($_GET['preview']) || isset($_GET['customize_changeset_uuid']) || (isset($_GET['context']) && 'edit' === $_GET['context'])) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Anonymous front-end page view: the query flag is only tested to decide whether the page may be cached, nothing is changed, so a nonce does not apply.
             $this->send_cache_status('BYPASS', 'preview');
             return;
         }
@@ -2636,6 +2640,7 @@ class AceRedisCache {
             // independent. Legacy un-namespaced keys are left to expire naturally.
             $ns = 'ace:1:pagekey:' . ($host !== '' ? $host . ':' : '');
             $redis->rawCommand('SET', $ns . 'site_version', (string) $version);
+            ImageCompanion::publish($redis, $suffix_parts);
             $redis->rawCommand('SET', $ns . 'suffix', implode(':', $suffix_parts));
             // Paths advanced-cache.php must never serve from cache, published because it runs before
             // WordPress and cannot ask: WooCommerce's basket, checkout and account pages under
@@ -3036,17 +3041,7 @@ class AceRedisCache {
     /** Optionally precompile a small list of hot files (index, theme functions) */
     public function maybe_opcache_prime() {
         if (!$this->opcache_runtime_enabled) return;
-        if (!function_exists('opcache_compile_file')) return;
-        $candidates = apply_filters('aceredis_opcache_prime_files', [
-            ABSPATH . 'index.php',
-            get_stylesheet_directory() . '/functions.php',
-            get_template_directory() . '/functions.php',
-        ]);
-        foreach ($candidates as $file) {
-            if (is_string($file) && file_exists($file)) {
-                try { @opcache_compile_file($file); } catch (\Throwable $t) {}
-            }
-        }
+        OpcacheHelper::prime_hot_files();
     }
 
     /**

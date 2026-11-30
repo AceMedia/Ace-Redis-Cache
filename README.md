@@ -10,7 +10,7 @@
 
 # Ace Redis Cache
 
-<a href="readme.txt"><img alt="Version 0.11.0" src="https://img.shields.io/badge/version-0.11.0-f39510?style=flat-square&labelColor=1b1d1e"></a>
+<a href="readme.txt"><img alt="Version 0.11.1" src="https://img.shields.io/badge/version-0.11.1-f39510?style=flat-square&labelColor=1b1d1e"></a>
 <a href="https://wordpress.org/"><img alt="WordPress 5.0 or later" src="https://img.shields.io/badge/WordPress-5.0%2B-f39510?style=flat-square&labelColor=1b1d1e"></a>
 <a href="https://www.php.net/"><img alt="PHP 7.4 to 8.6" src="https://img.shields.io/badge/PHP-7.4%20to%208.6-f39510?style=flat-square&labelColor=1b1d1e"></a>
 <a href="https://github.com/AceMedia/Ace-Redis-Cache/wiki/Requirements-and-hosting"><img alt="Redis recommended" src="https://img.shields.io/badge/Redis-recommended-f39510?style=flat-square&labelColor=1b1d1e"></a>
@@ -81,6 +81,14 @@ The caching behind Ace Redis Cache has been in production for four years: three 
 
 Redis is the default back end and the one I recommend. Multiple web servers can share it, and restarting PHP leaves the cache in place. If your host does not offer Redis and your site runs on a single server, you can choose APCu under **Connection > Back end**. It uses that server’s memory and starts empty after PHP restarts. See [Requirements and hosting](https://github.com/AceMedia/Ace-Redis-Cache/wiki/Requirements-and-hosting).
 
+## Image optimisation
+
+In **Caching → Image optimisation**, ARC shows whether Ace Image Enhancer is active, installed or available to download. I can open its Media settings, activate the installed copy if I have permission, or get its release ZIP and upload it through WordPress. Image Enhancer handles the WebP or AVIF conversion. ARC handles the cached pages that reference those images. [Ace Image Enhancer](https://lens.acemedia.ninja/)
+
+## Browser resource hints
+
+On the Caching tab I can enable a preload for the local WOFF2 font that matches my block theme’s body text. WordPress 6.1 or later prints the hint. An existing font preload takes precedence. I can also list my HTTPS asset hosts in priority order. ARC adds a preconnect for up to two when WordPress has queued their assets. To measure the effect, clear the page cache, open a fresh browser session and compare the font request start and completion times in the Network panel.
+
 ## Installation
 
 1. Put the plugin in `wp-content/plugins/` (clone this repository or upload a release zip) and activate it. On multisite, network activate it.
@@ -112,7 +120,7 @@ Everything is on the settings screen, in five tabs: Connection, Caching, Exclusi
 | Logged-in page cache | off |
 | Dynamic microcache | off, 10 seconds |
 
-[![The v0.11.0 settings screen with Redis selected](https://raw.githubusercontent.com/wiki/AceMedia/Ace-Redis-Cache/img/settings/settings-connection.png)](https://github.com/AceMedia/Ace-Redis-Cache/wiki/Configuration-reference)
+[![The v0.11.1 settings screen with Redis selected](https://raw.githubusercontent.com/wiki/AceMedia/Ace-Redis-Cache/img/settings/settings-connection.png)](https://github.com/AceMedia/Ace-Redis-Cache/wiki/Configuration-reference)
 
 Every setting is listed in the [Configuration reference](https://github.com/AceMedia/Ace-Redis-Cache/wiki/Configuration-reference).
 
@@ -192,6 +200,8 @@ The full list, with the filters that do the same job, is in [Constants and filte
 | `Cache-Control`, `Expires`, `Vary: Cookie` | Sent on hits when Browser Cache Headers is on. |
 
 With "cache meta headers" switched on you also get `X-AceRedisCache-Age`, `Age`, `X-AceRedisCache-TTL-Remaining`, `X-AceRedisCache-Orig-TTL`, `X-AceRedisCache-Compression` and the `X-AceRedisCache-Dynamic-*` counters. See [Response headers](https://github.com/AceMedia/Ace-Redis-Cache/wiki/Response-headers).
+
+Previews, Customizer changesets and editor requests with `?context=edit` reach WordPress even when early page caching is enabled. A site page flush also clears the Redis timestamps for those pages. Hot-file OPcache priming skips files already loaded or cached and resolves duplicate theme paths before compiling.
 
 `BYPASS` reasons (the cache was not used): `logged_in`, `cookie`, `query_string`, `excluded_path`, `method`, `crawler`, `preview`, `private_response`, `donotcachepage`, `warming`, `redis_unavailable`, `outage_recovery`.
 

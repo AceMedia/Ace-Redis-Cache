@@ -10,10 +10,14 @@ if (PHP_SAPI !== 'cli') {
 }
 
 define('ABSPATH', __DIR__ . '/');
+$GLOBALS['wp_version'] = '7.0';
 define('ACEREDIS_OC_BYPASS', true);
 define('ACEREDIS_OC_WC_READ', true);
 
 function apply_filters($name, $value) { return $value; }
+// The route fixtures are plain WordPress query strings.
+function sanitize_text_field($value) { return trim(strip_tags($value)); }
+function wp_unslash($value) { return stripslashes($value); }
 function add_action() {}
 function is_multisite() { return false; }
 

@@ -375,6 +375,8 @@ $aceredis_object_dropin_bootstrap = aceredis_dropin_status_bootstrap('object', $
                                 </div>
                             </div>
 
+                            <?php \AceMedia\RedisCache\ImageCompanion::render(); ?>
+
                             <!-- Object Cache toggle + options -->
                             <div class="cache-type-group">
                                 <div class="cache-type-toggle">
@@ -533,7 +535,7 @@ php -m | grep -i zlib</pre>
                                 <input type="checkbox" name="aceredis_cache_settings[page_cache_logged_in]" id="page_cache_logged_in" value="1" <?php checked($settings['page_cache_logged_in'] ?? 0); ?> />
                                 <span class="ace-slider"></span>
                             </label>
-                            <?php echo wp_kses_post(aceredis_scope_traffic_light('green', 'amber', 'Front end only. Never wp-admin, AJAX, REST, previews, the Customizer, POST requests or ?aceredis_nocache=1.')); ?>
+                            <?php echo wp_kses_post(aceredis_scope_traffic_light('green', 'amber', 'Front end only. Never wp-admin, AJAX, REST, previews, editor requests with ?context=edit, the Customizer, POST requests or ?aceredis_nocache=1.')); ?>
                             <p class="description">Signed-in visitors get their own cached copy of each front-end page, kept apart from the guest copy and shared only within a group. The toolbar is rendered fresh for each visitor and every security token on the page is swapped for theirs, so nothing from one user reaches another. A copy is only served while fresh and is dropped whenever the page is purged. Authors and contributors are never served one, as their edit links differ per person.</p>
                             <div style="margin-top:8px;">
                                 <label style="display:block;"><input type="checkbox" name="aceredis_cache_settings[page_cache_li_admins]" value="1" <?php checked($settings['page_cache_li_admins'] ?? 1); ?> /> Administrators</label>
@@ -804,6 +806,18 @@ location ~* \.(css|js|png|jpg|jpeg|gif|webp|avif|svg|ico|woff|woff2|ttf|eot|otf|
                 \AceMedia\RedisCache\VarnishBridge::render_settings_section((array) $settings);
                 \AceMedia\RedisCache\CloudflarePurge::render_settings_section((array) $settings);
                 \AceMedia\RedisCache\CacheWarmer::render_settings_section((array) $settings);
+                ?>
+                <h2><?php esc_html_e('Browser resource hints', 'ace-redis-cache'); ?></h2>
+                <div class="setting-field">
+                    <input type="hidden" name="aceredis_cache_settings[enable_resource_hints]" value="0" />
+                    <label><input type="checkbox" name="aceredis_cache_settings[enable_resource_hints]" value="1" <?php checked(!empty($settings['enable_resource_hints'])); ?> /> <?php esc_html_e('Preload the local WOFF2 font used for body text when the theme declares one', 'ace-redis-cache'); ?></label>
+                </div>
+                <div class="setting-field">
+                    <label for="aceredis-hint-hosts"><?php esc_html_e('Preconnect to these HTTPS asset hosts', 'ace-redis-cache'); ?></label>
+                    <textarea id="aceredis-hint-hosts" name="aceredis_cache_settings[resource_hint_hosts]" rows="2"><?php echo esc_textarea($settings['resource_hint_hosts'] ?? ''); ?></textarea>
+                    <p class="description"><?php esc_html_e('Optional. Enter one hostname per line, highest priority first. The browser can connect to up to two hosts when WordPress has queued their assets. Only list hosts that can receive a connection before visitor consent.', 'ace-redis-cache'); ?></p>
+                </div>
+                <?php
                 ?>
             </div>
             

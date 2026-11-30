@@ -520,13 +520,7 @@ class API_Handler {
         if (!function_exists('opcache_compile_file')) {
             return new \WP_REST_Response(['success' => false, 'message' => 'opcache_compile_file unavailable'], 500);
         }
-        $files = apply_filters('aceredis_opcache_prime_files', [ ABSPATH . 'index.php', get_stylesheet_directory() . '/functions.php', get_template_directory() . '/functions.php' ]);
-        $compiled = [];
-        foreach ($files as $f) {
-            if (is_string($f) && file_exists($f)) {
-                try { @opcache_compile_file($f); $compiled[] = basename($f); } catch (\Throwable $t) {}
-            }
-        }
+        $compiled = OpcacheHelper::prime_hot_files();
         return new \WP_REST_Response([
             'success' => true,
             'action' => 'prime',

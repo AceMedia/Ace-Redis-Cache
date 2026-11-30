@@ -109,6 +109,31 @@ class OpcacheHelper {
         }
     }
 
+    /** Prime the configured hot files once each and return the names compiled by this call. */
+    public static function prime_hot_files() {
+        if (!function_exists('opcache_compile_file')) {
+            return [];
+        }
+        $files = apply_filters('aceredis_opcache_prime_files', [
+            ABSPATH . 'index.php',
+            get_stylesheet_directory() . '/functions.php',
+            get_template_directory() . '/functions.php',
+        ]);
+        $seen = array_fill_keys(get_included_files(), true);
+        $compiled = [];
+        foreach ($files as $candidate) {
+            $file = is_string($candidate) && $candidate !== '' ? realpath($candidate) : false;
+            if (!$file || isset($seen[$file]) || !is_file($file)) {
+                continue;
+            }
+            $seen[$file] = true;
+            if (!static::is_cached($file) && static::compile($file)) {
+                $compiled[] = basename($file);
+            }
+        }
+        return $compiled;
+    }
+
     /** @return bool Whether this process can compile files into a cache worth filling. */
     protected static function can_warm() {
         if (!function_exists('opcache_compile_file') || !function_exists('opcache_get_status')) {

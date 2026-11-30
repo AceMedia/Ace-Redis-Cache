@@ -70,6 +70,29 @@ switch ($argv[1] ?? '') {
         add_filter('aceredis_warm_urls', function ($urls) { return array_merge(['ftp://x/', 'https://example.com/extra/'], $urls); });
         $out['filtered'] = CacheWarmer::urls(['warm_max_urls' => 2]);
         break;
+    case 'popularity':
+        require __DIR__ . '/cache-warmer-popular-stub.php';
+        $list = array_map('get_permalink', range(1, 14));
+        $GLOBALS['rankings'] = array_map(static function ($row) {
+            return (object) ['post_id' => $row[0], 'views' => $row[1]];
+        }, [[99, 20], [5, 0], [14, 9], [14, 9], [13, 8]]);
+        $settings = $on + ['warm_popular_posts' => true, 'warm_max_load' => 0];
+        $plugin = new FakePlugin();
+        for ($run = 0; $run < 6; ++$run) {
+            if ($run === 2) {
+                $GLOBALS['rankings'] = [(object) ['post_id' => 9, 'views' => 100]];
+            }
+            $result = CacheWarmer::run($plugin, $settings, 4, $list);
+            $batch = end($plugin->checked);
+            if ($result['popular_checked'] !== 1 || count(array_unique($batch)) !== 4 || $batch[0] !== get_permalink($run < 2 ? 14 : 9)) {
+                throw new RuntimeException('Wrong ranking, duplicate or batch size');
+            }
+        }
+        $out['covered'] = array_values(array_unique(array_merge(...$plugin->checked)));
+        $out['eligible'] = $list;
+        $out['tiny'] = CacheWarmer::run($plugin, $settings, 1, $list)['popular_checked'];
+        $out['disabled'] = CacheWarmer::run($plugin, $on, 4, $list)['popular_checked'];
+        break;
     case 'cursor':
         $list = ['https://example.com/a', 'https://example.com/b', 'https://example.com/c', 'https://example.com/d', 'https://example.com/e'];
         $p = new FakePlugin();

@@ -10,7 +10,7 @@
 
 # Ace Redis Cache
 
-<a href="readme.txt"><img alt="Version 0.11.1" src="https://img.shields.io/badge/version-0.11.1-f39510?style=flat-square&labelColor=1b1d1e"></a>
+<a href="readme.txt"><img alt="Version 0.12.0" src="https://img.shields.io/badge/version-0.12.0-f39510?style=flat-square&labelColor=1b1d1e"></a>
 <a href="https://wordpress.org/"><img alt="WordPress 5.0 or later" src="https://img.shields.io/badge/WordPress-5.0%2B-f39510?style=flat-square&labelColor=1b1d1e"></a>
 <a href="https://www.php.net/"><img alt="PHP 7.4 to 8.6" src="https://img.shields.io/badge/PHP-7.4%20to%208.6-f39510?style=flat-square&labelColor=1b1d1e"></a>
 <a href="https://github.com/AceMedia/Ace-Redis-Cache/wiki/Requirements-and-hosting"><img alt="Redis recommended" src="https://img.shields.io/badge/Redis-recommended-f39510?style=flat-square&labelColor=1b1d1e"></a>
@@ -35,6 +35,14 @@ Everything is in the free plugin. There is no premium version, no licence key an
 | **Miss** | A freshly rendered page, which is then stored | One full render, helped by the object cache |
 
 The **page cache** stores whole pages. The **object cache** stores the posts, terms, options and transients WordPress would otherwise fetch again on every request. Use either, or both.
+
+## What’s new in 0.12.0
+
+- **Compression.** Redis can keep a compressed copy while ARC delivers readable HTML to a browser that declines gzip or Brotli. ARC checks stored compressed data before replaying it.
+- **Popular pages.** With cache warming enabled, you can separately switch on popularity prioritisation. It reserves up to a quarter of each batch, capped at ten slots, for eligible posts which already have aggregate views in Ace Popular Posts. The remaining slots keep the rest of the site moving through the queue.
+- **Offline home page.** Enable **Offline home page** under **Caching** to show a short public message when a returning signed-out visitor loses their connection in a supported browser. It is off by default. ARC stores the message and icon, and leaves an existing web app in control.
+- **Critical CSS.** A theme developer can build first-screen styles for an exact public page with one content-hashed stylesheet. A different page or an unmeasured screen size keeps the original stylesheet.
+- **Varnish fragments.** Give small pieces of public text their own cache lifetime within a cached Varnish page. This requires a registered fragment and a matching proxy configuration. [Varnish integration guide](examples/public-fragments.md)
 
 ## Where it parts company with other page caches
 
@@ -120,7 +128,7 @@ Everything is on the settings screen, in five tabs: Connection, Caching, Exclusi
 | Logged-in page cache | off |
 | Dynamic microcache | off, 10 seconds |
 
-[![The v0.11.1 settings screen with Redis selected](https://raw.githubusercontent.com/wiki/AceMedia/Ace-Redis-Cache/img/settings/settings-connection.png)](https://github.com/AceMedia/Ace-Redis-Cache/wiki/Configuration-reference)
+[![The v0.12.0 settings screen with Redis selected](https://raw.githubusercontent.com/wiki/AceMedia/Ace-Redis-Cache/img/settings/settings-connection.png)](https://github.com/AceMedia/Ace-Redis-Cache/wiki/Configuration-reference)
 
 Every setting is listed in the [Configuration reference](https://github.com/AceMedia/Ace-Redis-Cache/wiki/Configuration-reference).
 

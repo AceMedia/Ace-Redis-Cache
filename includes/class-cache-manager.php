@@ -1131,7 +1131,8 @@ class CacheManager {
      * @param string $key Cache key
      * @return string|null Cached content or null if not found
      */
-    public function get_with_minification($key, $serve_compressed = true) {
+    public function get_with_minification($key, $serve_compressed = true, &$encoding = null) {
+        $encoding = null;
         if ($this->page_cache_read_failed) return null;
         try {
             $redis = $this->redis_connection->get_connection();
@@ -1149,7 +1150,7 @@ class CacheManager {
 
                 if ($content !== false) {
                     // Force plain HTML when caller wants to manipulate (e.g. dynamic placeholders)
-                    return $this->maybe_decompress($content, $serve_compressed);
+                    return $this->maybe_decompress($content, $serve_compressed, $encoding);
                 }
             }
 
@@ -1157,12 +1158,12 @@ class CacheManager {
             $original_key = $this->cache_prefix . $key;
             $content = $redis->get($original_key);
             if ($content !== false) {
-                return $this->maybe_decompress($content, $serve_compressed);
+                return $this->maybe_decompress($content, $serve_compressed, $encoding);
             }
             // Back-compat: try legacy unprefixed key
             $legacy = $redis->get($key);
             if ($legacy !== false) {
-                return $this->maybe_decompress($legacy, $serve_compressed);
+                return $this->maybe_decompress($legacy, $serve_compressed, $encoding);
             }
             return null;
         } catch (\RedisException $e) {
@@ -1337,7 +1338,7 @@ class CacheManager {
     /**
      * Decompress based on marker; when for_html is true, also set headers for Content-Encoding if applicable
      */
-    private function maybe_decompress($stored, $for_html = false) {
+    private function maybe_decompress($stored, $for_html = false, &$encoding = null) {
         if (!is_string($stored)) return $stored;
         static $logged_once = false;
 
@@ -1369,11 +1370,12 @@ class CacheManager {
                 }
                 return null;
             }
-            // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Header only tested for a substring to pick the Content-Encoding; never stored or output.
-            if ($for_html && isset($_SERVER['HTTP_ACCEPT_ENCODING']) && strpos($_SERVER['HTTP_ACCEPT_ENCODING'], 'br') !== false) {
+            // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Header only parsed for content coding preferences to pick the Content-Encoding; never stored or output.
+            if ($for_html && StringHelper::encoding_quality($_SERVER['HTTP_ACCEPT_ENCODING'] ?? '', 'br') > 0) {
+                $encoding = 'br';
                 if (!headers_sent()) {
                     header('Content-Encoding: br');
-                    header('Vary: Accept-Encoding');
+                    header('Vary: Accept-Encoding', false);
                     if (function_exists('header_remove')) { header_remove('Content-Length'); }
                     header('Content-Length: ' . strlen($data));
                 }
@@ -1394,11 +1396,12 @@ class CacheManager {
                 }
                 return null;
             }
-            // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Header only tested for a substring to pick the Content-Encoding; never stored or output.
-            if ($for_html && isset($_SERVER['HTTP_ACCEPT_ENCODING']) && strpos($_SERVER['HTTP_ACCEPT_ENCODING'], 'gzip') !== false && substr($data, 0, 2) === "\x1f\x8b") {
+            // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Header only parsed for content coding preferences to pick the Content-Encoding; never stored or output.
+            if ($for_html && StringHelper::encoding_quality($_SERVER['HTTP_ACCEPT_ENCODING'] ?? '', 'gzip') > 0 && substr($data, 0, 2) === "\x1f\x8b") {
+                $encoding = 'gzip';
                 if (!headers_sent()) {
                     header('Content-Encoding: gzip');
-                    header('Vary: Accept-Encoding');
+                    header('Vary: Accept-Encoding', false);
                     if (function_exists('header_remove')) { header_remove('Content-Length'); }
                     header('Content-Length: ' . strlen($data));
                 }

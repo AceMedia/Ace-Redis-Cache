@@ -11,11 +11,14 @@ if (!defined('ABSPATH')) exit;
 
 class ResourceHints {
     public static function defaults() {
-        return ['enable_resource_hints' => false, 'resource_hint_hosts' => ''];
+        return ['enable_critical_css' => false, 'enable_resource_hints' => false, 'resource_hint_hosts' => ''];
     }
 
     public static function sanitize(array $input) {
         $out = [];
+        if (array_key_exists('enable_critical_css', $input)) {
+            $out['enable_critical_css'] = filter_var($input['enable_critical_css'], FILTER_VALIDATE_BOOLEAN);
+        }
         if (array_key_exists('enable_resource_hints', $input)) {
             $out['enable_resource_hints'] = filter_var($input['enable_resource_hints'], FILTER_VALIDATE_BOOLEAN);
         }

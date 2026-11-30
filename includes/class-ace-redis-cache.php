@@ -113,6 +113,7 @@ class AceRedisCache {
         
         // Load settings
         $this->load_settings();
+        OfflinePage::boot((array) $this->settings);
         
         // Initialize components
         $this->init_components();
@@ -446,6 +447,7 @@ class AceRedisCache {
         // Keep a Varnish in front of the site in step with page-cache purges (no-op without one).
         VarnishBridge::configure((array) $this->settings);
         VarnishBridge::boot();
+        PublicFragments::boot();
         // Optional Cloudflare purge: does nothing unless switched on with a token and a zone.
         CloudflarePurge::configure((array) $this->settings);
         CloudflarePurge::boot();
@@ -1317,136 +1319,6 @@ class AceRedisCache {
     }
     
     /**
-     * Attempt to serve compressed cache directly without decompression if no dynamic placeholders exist.
-     *
-     * @param string $cache_key Cache key
-     * @return string|null Compressed bytes ready for output, or null to use the standard path
-     */
-    private function try_serve_compressed_directly($cache_key) {
-        if ($this->is_admin_auth_or_system_request()) {
-            return null;
-        }
-        if (empty($this->settings['enable_compression'])) return null;
-        if (!$this->dynamic_placeholders_enabled && !$this->enable_dynamic_block_placeholders) {
-            $redis = null;
-            if ($this->cache_manager && method_exists($this->cache_manager, 'get_raw_client')) {
-                $redis = $this->cache_manager->get_raw_client();
-            }
-            if (!$redis) return null;
-
-            if (!empty($this->settings['enable_minification'])) {
-                $minified_key = 'page_cache_min:' . $cache_key;
-                $compressed = $redis->get($minified_key);
-                $compressed = $this->normalize_cached_payload_for_marker_parse($compressed);
-                if ($compressed !== false && is_string($compressed) && preg_match('/^(br\\d{0,2}|gz\\d{0,2}|br|gz):/', $compressed, $m) === 1) {
-                    $prefix_len = strlen($m[0]);
-                    $compressed_bytes = substr($compressed, $prefix_len);
-                    if (preg_match('/^br/', $m[1]) && $this->client_accepts_encoding('br')) {
-                        if (!headers_sent()) {
-                            header('Content-Encoding: br');
-                            header('Vary: Accept-Encoding');
-                            if (function_exists('header_remove')) { header_remove('Content-Length'); }
-                            header('Content-Length: ' . strlen($compressed_bytes));
-                        }
-                        return $compressed_bytes;
-                    }
-                    // Serve direct gzip bytes only if payload is true gzip stream (not zlib deflate wrapper).
-                    if (preg_match('/^gz/', $m[1]) && $this->client_accepts_encoding('gzip') && $this->is_gzip_stream($compressed_bytes)) {
-                        if (!headers_sent()) {
-                            header('Content-Encoding: gzip');
-                            header('Vary: Accept-Encoding');
-                            if (function_exists('header_remove')) { header_remove('Content-Length'); }
-                            header('Content-Length: ' . strlen($compressed_bytes));
-                        }
-                        return $compressed_bytes;
-                    }
-                }
-            }
-
-            $regular_key = 'page_cache:' . $cache_key;
-            $compressed = $redis->get($regular_key);
-            $compressed = $this->normalize_cached_payload_for_marker_parse($compressed);
-            if ($compressed !== false && is_string($compressed) && preg_match('/^(br\\d{0,2}|gz\\d{0,2}|br|gz):/', $compressed, $m) === 1) {
-                $prefix_len = strlen($m[0]);
-                $compressed_bytes = substr($compressed, $prefix_len);
-                if (preg_match('/^br/', $m[1]) && $this->client_accepts_encoding('br')) {
-                    if (!headers_sent()) {
-                        header('Content-Encoding: br');
-                        header('Vary: Accept-Encoding');
-                        if (function_exists('header_remove')) { header_remove('Content-Length'); }
-                        header('Content-Length: ' . strlen($compressed_bytes));
-                    }
-                    return $compressed_bytes;
-                }
-                if (preg_match('/^gz/', $m[1]) && $this->client_accepts_encoding('gzip') && $this->is_gzip_stream($compressed_bytes)) {
-                    if (!headers_sent()) {
-                        header('Content-Encoding: gzip');
-                        header('Vary: Accept-Encoding');
-                        if (function_exists('header_remove')) { header_remove('Content-Length'); }
-                        header('Content-Length: ' . strlen($compressed_bytes));
-                    }
-                    return $compressed_bytes;
-                }
-            }
-        }
-
-        return null;
-    }
-
-    /**
-     * Normalize cached payload values so marker parsing works even if a serializer wrapped strings.
-     *
-     * @param mixed $payload
-     * @return mixed
-     */
-    private function normalize_cached_payload_for_marker_parse($payload) {
-        if (!is_string($payload)) {
-            return $payload;
-        }
-
-        if (preg_match('/^(?:br\\d{0,2}|gz\\d{0,2}|br|gz|raw):/', $payload) === 1) {
-            return $payload;
-        }
-
-        // A serialised string declares its own length, and unserialize() trusts
-        // that number enough to allocate for it. Check it against the bytes we
-        // actually hold first: a corrupt s:4294967296:"... header is an
-        // allocation request, not a cache value.
-        if (preg_match('/^s:(\d{1,10}):"/', $payload, $len_m) !== 1
-            || (int) $len_m[1] > strlen($payload)) {
-            return $payload;
-        }
-
-        $decoded = null;
-        if (function_exists('maybe_unserialize')) {
-            $decoded = maybe_unserialize($payload);
-        } else {
-            $decoded = @unserialize($payload);
-        }
-
-        if (is_string($decoded)) {
-            return $decoded;
-        }
-
-        return $payload;
-    }
-
-    /**
-     * Case-insensitive Accept-Encoding check.
-     */
-    private function client_accepts_encoding($encoding) {
-        $accept = $_SERVER['HTTP_ACCEPT_ENCODING'] ?? ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Read raw on purpose: only searched for fixed encoding names, exactly as the drop-in does before WordPress loads; never stored or output.
-        return stripos((string) $accept, (string) $encoding) !== false;
-    }
-
-    /**
-     * True when byte sequence looks like gzip stream.
-     */
-    private function is_gzip_stream($bytes) {
-        return is_string($bytes) && strlen($bytes) >= 2 && substr($bytes, 0, 2) === "\x1f\x8b";
-    }
-
-    /**
      * Start full page cache output buffering
      */
     public function start_full_page_cache() {
@@ -1456,6 +1328,10 @@ class AceRedisCache {
             return;
         }
         $this->page_cache_started = true;
+        if (defined('ACEREDIS_PUBLIC_ESI_TOKEN') && PublicFragments::$private_request) {
+            $this->send_cache_status('BYPASS', 'private_response');
+            return;
+        }
         $li = $this->is_logged_in_variant();
         if ($this->singular_response_is_private() || self::headers_disallow_shared_cache($this->headers_for_store_check())) {
             $this->send_cache_status('BYPASS', 'private_response');
@@ -1510,12 +1386,15 @@ class AceRedisCache {
             || !empty($_SERVER['HTTP_X_ACEREDIS_SITEMAP_PRIME'])
             || !empty($_SERVER['HTTP_X_ACEREDIS_REFRESH']);
 
-        $direct_compressed = null;
-        // A signed-in copy always goes through the standard path: its nonces and toolbar are put back.
-        if (!$is_prime_refresh && !$li && empty($this->settings['enable_static_asset_cache'])) {
-            $direct_compressed = $this->try_serve_compressed_directly($cache_key);
-        }
-        if ($direct_compressed !== null) {
+        // The normal reader validates the stream and respects minification exclusions even on a direct hit.
+        $post_obj = is_singular() ? get_post() : null;
+        $published = !$post_obj || $post_obj->post_status === 'publish';
+        $direct = !$li && empty($this->settings['enable_static_asset_cache'])
+            && !empty($this->settings['enable_compression'])
+            && !$this->dynamic_placeholders_enabled && !$this->enable_dynamic_block_placeholders;
+        $encoding = null;
+        $cached_content = ($is_prime_refresh || !$published) ? null : $this->cache_manager->get_with_minification($cache_key, $direct, $encoding);
+        if ($encoding !== null && $cached_content !== null) {
             $not_modified = false;
             if (!headers_sent()) {
                 header('X-AceRedisCache: HIT-COMPRESSED');
@@ -1526,23 +1405,11 @@ class AceRedisCache {
             }
             $this->maybe_trigger_swr_refresh($cache_key);
             if ($not_modified) { exit; }
-            echo $direct_compressed; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Replay the complete site-generated response; escaping corrupts HTML and compressed bytes.
+            echo $cached_content; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Replay the complete site-generated response; escaping corrupts HTML and compressed bytes.
             if (defined('ACEREDIS_EXIT_ON_HIT') ? ACEREDIS_EXIT_ON_HIT : true) { exit; }
             return;
         }
 
-        // Standard path: fetch raw (decompressed) so we can safely perform placeholder expansion when needed
-        $cached_content = $is_prime_refresh ? null : $this->cache_manager->get_with_minification($cache_key, false);
-        if ($cached_content !== null) {
-            // Prevent serving cached page for now non-published singular content
-            if (is_singular()) {
-                $post_obj = get_post();
-                if ($post_obj && $post_obj->post_status !== 'publish') {
-                    if (defined('WP_DEBUG') && WP_DEBUG) { $cached_content .= "\n<!-- AceRedisCache: discard HIT non-publish status={$post_obj->post_status} id={$post_obj->ID} -->"; }
-                    $cached_content = null; // force MISS path
-                }
-            }
-        }
         // A signed-in copy is served only while fresh. Its refresher would be a guest request, so
         // a stale one is re-rendered for this visitor instead of served and refreshed behind them.
         if ($cached_content !== null && $li && !$this->logged_in_copy_is_fresh($cache_key)) {
@@ -1708,6 +1575,11 @@ class AceRedisCache {
 
             // Cache the content with intelligent minification handling
             if (!$skip_cache && !$is_first_pass && !$has_local_dev_refs && $store_block_reason === null && !empty($content) && $this->register_page_cache_path() && $this->register_singular_cache_path()) {
+                // A build matches the exact guest HTML. Placeholder variants keep their original CSS.
+                if (!$li && $cache_version === $content && !empty($this->settings['enable_critical_css'])) {
+                    $content = CriticalCss::apply($content);
+                    $cache_version = $content;
+                }
                 $this->cache_manager->set_with_minification($cache_key, $cache_version, $this->minification, $this->page_cache_physical_ttl());
                 // Store precise stored_at meta side key (sparse small JSON)
                 try {
@@ -1798,14 +1670,16 @@ class AceRedisCache {
         }
         $accept = $_SERVER['HTTP_ACCEPT_ENCODING'] ?? ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Read raw on purpose: only searched for fixed encoding names, exactly as the drop-in does before WordPress loads; never stored or output.
         $method = $this->settings['compression_method'] ?? 'brotli';
-        // Prefer brotli if configured & accepted
-        if ($method === 'brotli' && strpos($accept, 'br') !== false && function_exists('brotli_compress')) {
+        $gzip_quality = StringHelper::encoding_quality($accept, 'gzip');
+        $br_quality = StringHelper::encoding_quality($accept, 'br');
+        // The configured Brotli method wins ties when both encoders are available.
+        if ($method === 'brotli' && $br_quality > 0 && ($br_quality >= $gzip_quality || !function_exists('gzencode')) && function_exists('brotli_compress')) {
             $level = (int) apply_filters('aceredis_brotli_level_page', $this->settings['brotli_level_page'] ?? 9);
             $compressed = @brotli_compress($html, max(0,min(11,$level)));
             if ($compressed !== false) {
                 if (!headers_sent()) {
                     header('Content-Encoding: br');
-                    header('Vary: Accept-Encoding');
+                    header('Vary: Accept-Encoding', false);
                     if (function_exists('header_remove')) { header_remove('Content-Length'); }
                     header('Content-Length: ' . strlen($compressed));
                 }
@@ -1813,16 +1687,14 @@ class AceRedisCache {
             }
         }
         // Fallback to gzip if accepted
-        if (strpos($accept, 'gzip') !== false && (function_exists('gzencode') || function_exists('gzcompress'))) {
+        if ($gzip_quality > 0 && function_exists('gzencode')) {
             $level = (int) apply_filters('aceredis_gzip_level_page', $this->settings['gzip_level_page'] ?? 6);
             $level = max(0,min(9,$level));
-            $compressed = false;
-            if (function_exists('gzencode')) { $compressed = @gzencode($html, $level); }
-            elseif (function_exists('gzcompress')) { $compressed = @gzcompress($html, $level); }
+            $compressed = @gzencode($html, $level);
             if ($compressed !== false) {
                 if (!headers_sent()) {
                     header('Content-Encoding: gzip');
-                    header('Vary: Accept-Encoding');
+                    header('Vary: Accept-Encoding', false);
                     if (function_exists('header_remove')) { header_remove('Content-Length'); }
                     header('Content-Length: ' . strlen($compressed));
                 }
@@ -2174,6 +2046,10 @@ class AceRedisCache {
      * Emit browser cache + diagnostic meta headers.
      */
     private function emit_browser_cache_headers($state, $cache_key) {
+        // Identity and 304 responses can vary by encoding too. Preserve other Vary fields.
+        if (!empty($this->settings['enable_compression']) && !headers_sent()) {
+            header('Vary: Accept-Encoding', false);
+        }
         $send_meta = !empty($this->settings['send_cache_meta_headers']);
         $browser_cache = !empty($this->settings['enable_browser_cache_headers']);
         $now = time();

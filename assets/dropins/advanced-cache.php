@@ -24,11 +24,47 @@ foreach (array('ACE_FORCE_TRANSIENT_FLUSH', 'ACE_OC_ADMIN_CACHE_SUSPENDED', 'ACE
 unset($aceredis_old, $aceredis_new);
 // aceredis-source-only:end
 
+// A configured Varnish fetch needs WordPress's final representation transform. ARC can
+// still use its normal cached page. Direct visitors retain the pre-boot fast path.
+if (defined('ACEREDIS_PUBLIC_ESI_TOKEN') && is_string(ACEREDIS_PUBLIC_ESI_TOKEN)
+    && strlen(ACEREDIS_PUBLIC_ESI_TOKEN) >= 32
+    && (!empty($_SERVER['HTTP_COOKIE']) || !empty($_SERVER['HTTP_AUTHORIZATION']) || !empty($_SERVER['REDIRECT_HTTP_AUTHORIZATION'])
+        || isset($_SERVER['PHP_AUTH_USER']) || isset($_SERVER['PHP_AUTH_PW'])
+        || (isset($_SERVER['HTTP_X_ACEREDIS_ESI']) && hash_equals(ACEREDIS_PUBLIC_ESI_TOKEN, (string) $_SERVER['HTTP_X_ACEREDIS_ESI'])))) { // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.MissingUnslash -- Runs before WordPress adds slashes; hash_equals must compare the original header bytes.
+    return;
+}
+
 // Older WordPress versions use live page rendering; never replay an old stored page.
 if (empty($GLOBALS['wp_version']) || version_compare($GLOBALS['wp_version'], '6.9', '<')) return;
 
 if (php_sapi_name() === 'cli') {
     return;
+}
+
+if (!function_exists('aceredis_encoding_quality')) {
+    /** Match the late WordPress negotiation without loading the plugin on early hits. */
+    function aceredis_encoding_quality($header, $coding) {
+        $wildcard = 0.0;
+        $explicit = null;
+        foreach (explode(',', strtolower((string) $header)) as $item) {
+            $parts = explode(';', trim($item), 2);
+            $token = trim($parts[0]);
+            if ($token !== $coding && $token !== '*') {
+                continue;
+            }
+            $quality = 1.0;
+            if (isset($parts[1])) {
+                $quality = preg_match('/^q\s*=\s*(0(?:\.\d{0,3})?|1(?:\.0{0,3})?)$/D', trim($parts[1]), $match) ? (float) $match[1] : 0.0;
+            }
+            if ($token === $coding) {
+                // A refusal takes precedence if a proxy repeats the token.
+                $explicit = $explicit === null ? $quality : min($explicit, $quality);
+            } else {
+                $wildcard = $quality;
+            }
+        }
+        return $explicit ?? $wildcard;
+    }
 }
 
 if (!function_exists('aceredis_sentinel_list')) {
@@ -1864,8 +1900,8 @@ if (!class_exists('AceRedisApcuStore', false)) {
 
     // phpcs:disable WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Runs before WordPress loads its sanitising functions; these request headers are only compared, matched against patterns or used to build the lookup key.
     $accept_encoding = $_SERVER['HTTP_ACCEPT_ENCODING'] ?? '';
-    $accepts_br = stripos($accept_encoding, 'br') !== false;
-    $accepts_gzip = stripos($accept_encoding, 'gzip') !== false;
+    $accepts_br = aceredis_encoding_quality($accept_encoding, 'br') > 0;
+    $accepts_gzip = aceredis_encoding_quality($accept_encoding, 'gzip') > 0;
 
     $https = false;
     if (!empty($_SERVER['HTTPS']) && strtolower((string) $_SERVER['HTTPS']) !== 'off') {
@@ -2363,11 +2399,9 @@ if (!class_exists('AceRedisApcuStore', false)) {
             } else {
                 header('Content-Type: text/html; charset=UTF-8');
             }
-            if ($encoding !== '') {
-                if (!$not_modified) {
-                    header('Content-Encoding: ' . $encoding);
-                }
-                header('Vary: Accept-Encoding');
+            header('Vary: Accept-Encoding', false);
+            if ($encoding !== '' && !$not_modified) {
+                header('Content-Encoding: ' . $encoding);
             }
             header('X-Ace-Early: ' . ($stale !== '' ? 'HIT ' . $stale : 'HIT') . $filled);
             header('X-AceRedisCache: HIT (advcache' . ($stale !== '' ? ', stale' : '') . ')');

@@ -24,6 +24,7 @@ class SettingsExtras {
             + CloudflarePurge::default_settings()
             + CacheWarmer::default_settings()
             + ResourceHints::defaults()
+            + OfflinePage::defaults()
             + Backend::defaults();
     }
 
@@ -58,6 +59,7 @@ class SettingsExtras {
             CloudflarePurge::sanitize_settings($input, $existing),
             CacheWarmer::sanitize_settings($input),
             ResourceHints::sanitize($input),
+            OfflinePage::sanitize($input),
             Backend::sanitize($input, $existing)
         );
     }

@@ -21,6 +21,13 @@ class CacheWarmerTest extends TestCase {
         return $data;
     }
 
+    public function testPopularityKeepsTheBatchBoundedAndVisitsAllEligiblePages() {
+        $run = $this->harness('popularity');
+        $this->assertEqualsCanonicalizing($run['eligible'], $run['covered']);
+        $this->assertSame(0, $run['tiny']);
+        $this->assertSame(0, $run['disabled']);
+    }
+
     public function testOffByDefault() {
         $d = CacheWarmer::default_settings();
         $this->assertFalse($d['warm_enabled']);

@@ -38,6 +38,7 @@ class CacheWarmer {
     public static function default_settings() {
         return [
             'warm_enabled' => false,
+            'warm_popular_posts' => false,
             'warm_batch' => 40,
             'warm_interval' => 10,
             'warm_max_load' => 4.0,
@@ -59,6 +60,9 @@ class CacheWarmer {
             $out['warm_enabled'] = is_string($value)
                 ? in_array(strtolower(trim($value)), ['1', 'true', 'yes', 'on'], true)
                 : !empty($value);
+        }
+        if (array_key_exists('warm_popular_posts', $input)) {
+            $out['warm_popular_posts'] = filter_var($input['warm_popular_posts'], FILTER_VALIDATE_BOOLEAN);
         }
         $ints = [
             'warm_batch' => [1, 200],
@@ -249,6 +253,29 @@ class CacheWarmer {
         return array_slice($urls, 0, max(1, $max));
     }
 
+    /** Reserve up to a quarter of a batch for eligible pages with existing aggregate views. */
+    private static function popular_pages(array $urls, $limit) {
+        $slots = min(10, intdiv($limit, 4));
+        if (!$slots || !function_exists('ace_get_popular_posts')) {
+            return [];
+        }
+        $eligible = array_fill_keys($urls, true);
+        $popular = [];
+        foreach ((array) ace_get_popular_posts(20, 7) as $row) {
+            if (empty($row->post_id) || (int) ($row->views ?? 0) <= 0) {
+                continue;
+            }
+            $url = get_permalink($row->post_id);
+            if ($url && isset($eligible[$url])) {
+                $popular[$url] = true;
+                if (count($popular) === $slots) {
+                    break;
+                }
+            }
+        }
+        return $popular;
+    }
+
     /**
      * Run one batch: check the next warm_batch URLs from the cursor, queue the missing ones.
      *
@@ -278,10 +305,15 @@ class CacheWarmer {
         $limit = $limit === null ? (int) self::settings($settings)['warm_batch'] : (int) $limit;
         $limit = max(1, min($total, $limit));
         $cursor = ((int) get_option(self::CURSOR_OPTION, 0)) % $total;
-        $batch = [];
-        for ($i = 0; $i < $limit; $i++) {
-            $batch[] = $urls[($cursor + $i) % $total];
+        $batch = !empty(self::settings($settings)['warm_popular_posts']) ? self::popular_pages($urls, $limit) : [];
+        $result['popular_checked'] = count($batch);
+        // Always advance the ordinary cursor. Ranking can change between runs.
+        $visited = 0;
+        while (count($batch) < $limit && $visited < $total) {
+            $batch[$urls[($cursor + $visited) % $total]] = true;
+            ++$visited;
         }
+        $batch = array_keys($batch);
 
         $missing = $plugin->missing_page_urls($batch);
         if (!is_array($missing)) {
@@ -294,7 +326,7 @@ class CacheWarmer {
         $result['checked'] = count($batch);
         $result['missing'] = count($missing);
         $result['queued'] = $missing ? (int) $plugin->queue_warm_urls($missing) : 0;
-        $result['cursor'] = ($cursor + $limit) % $total;
+        $result['cursor'] = ($cursor + $visited) % $total;
         update_option(self::CURSOR_OPTION, $result['cursor'], false);
         // The URLs themselves are for the caller (`warm run --now` checks them again), not the record.
         return self::remember($result) + ['missing_urls' => $missing];
@@ -348,6 +380,17 @@ class CacheWarmer {
                     <input type="checkbox" name="<?php echo esc_attr($name); ?>[warm_enabled]" id="aceredis_warm_enabled" value="1" <?php checked($w['setting']); ?> />
                     <?php esc_html_e('Keep pages warm', 'ace-redis-cache'); ?>
                 </label>
+            </div>
+            <div class="setting-field">
+                <input type="hidden" name="aceredis_cache_settings[warm_popular_posts]" value="0" />
+                <label for="aceredis_warm_popular_posts">
+                    <input type="checkbox" id="aceredis_warm_popular_posts" name="aceredis_cache_settings[warm_popular_posts]" value="1" <?php checked(!empty($settings['warm_popular_posts'])); ?> />
+                    <?php esc_html_e('Prioritise popular posts when Ace Popular Posts is active', 'ace-redis-cache'); ?>
+                </label>
+                <?php if (!function_exists('ace_get_popular_posts')) : ?>
+                    <p class="description"><?php esc_html_e('Ace Popular Posts is unavailable on this site. The warmer will use its normal page order.', 'ace-redis-cache'); ?></p>
+                <?php endif; ?>
+                <p class="description"><?php esc_html_e('Use existing aggregate view counts for up to a quarter of each batch, capped at ten pages. The remaining slots continue through the normal list. ARC collects no visitor data.', 'ace-redis-cache'); ?></p>
             </div>
             <?php
             $fields = [

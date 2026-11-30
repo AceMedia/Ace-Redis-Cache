@@ -4,7 +4,7 @@ Tags: cache, redis, performance, object cache, page cache
 Requires at least: 5.0
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 0.11.1
+Stable tag: 0.12.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -128,6 +128,18 @@ Open the connection settings and fill in the username, the Unix socket path or t
 
 It shows how often Redis finds what it is asked for, how much memory is used against the server's limit, how many keys Redis has had to evict, and which eviction policy is set. It warns you when the policy would refuse writes once memory is full or throw keys away at random, and when memory is nearly full or evictions are climbing. It also counts this site's cached pages in small background steps, so it never blocks Redis. Some managed Redis services do not allow the INFO or CONFIG commands. The panel then says those figures are not available and caching carries on as normal.
 
+= Can I build critical CSS for a public page? =
+
+Under Caching, Critical CSS is off by default. It is for static, cacheable guest templates with one local, immutable, content-hashed stylesheet in the active theme. It needs the WordPress response buffer used by the full page cache (WordPress 6.9 or later). Each enrolled HTML snapshot and its stylesheet must match the build. Pages without a matching build keep their ordinary stylesheet.
+
+In your theme build environment, use Node and Playwright with the matching ARC source release. Save the complete, unmodified guest response as a UTF-8 HTML file. The linked stylesheet must have a name such as `main.SHA256.css`, with its real 64-character SHA-256 digest. Build the manifest with this command, replacing the filenames and viewport dimensions with your own:
+
+`node bin/build-critical-css.cjs page.html main.SHA256.css /path/to/theme/arc-critical-css 390x844 1365x768`
+
+The build compares first-screen pixels at every declared viewport before writing the manifest. It accepts two to six exact dimensions and one stylesheet, and rejects unverified inputs, including scripts, additional styles, images, web fonts, CSS imports and interactive selectors. For another viewport, an unavailable browser feature or a blocked loader, the original link loads normally. The full stylesheet always loads for the rest of the page.
+
+Deploy the matching theme files and clear previously cached pages. Rebuild after changing the HTML, CSS or measured viewports. Keep older content-hashed CSS files while an old page can still be cached by WordPress, the browser or your CDN. To turn the feature off, untick it and clear cached copies. A visitor request never starts a browser or downloads a stylesheet on the server.
+
 = Why does clearing OPcache from the command line not change my site? =
 
 PHP on the command line keeps its own OPcache, separate from the one your web server uses. `wp aceredis opcache flush` and `wp aceredis opcache warm` therefore send a short-lived signed request to your own site, so the web server does the work. Turn on OPcache Helpers in the settings first. With that setting on, the plugin also drops changed files from OPcache after a plugin, theme, core or translation update, and the Diagnostics tab shows whether OPcache is full and which php.ini setting to raise. Only code inside this site is ever invalidated, so a shared copy of WordPress or another site's files are left alone.
@@ -164,7 +176,26 @@ Yes, from 0.10.8. On the Connection tab enter your sentinels (one host:port per 
 
 It works with managed services that present a cluster behind a single address, because every command the plugin sends names one key. A self-managed cluster, where the client has to follow redirects between nodes, is supported from 0.11.0: list some of its nodes in the Redis Cluster nodes setting.
 
+= Can ARC warm popular posts or refresh part of a Varnish page? =
+
+Under Cache warming, enable the popularity option to reserve up to ten slots for eligible posts with aggregate views from Ace Popular Posts. The rest of the batch continues through the site's usual list. If recent demand is a poor guide to future traffic, leave the option off. To see how many ranked URLs a run checked, use `wp aceredis warm status --format=json` and look for `last.popular_checked`.
+
+Varnish users can register a public text fragment such as shop opening hours. Varnish can then refresh the hours while retaining the page around them. The [integration guide and example VCL](https://github.com/AceMedia/Ace-Redis-Cache/blob/v0.12.0/examples/public-fragments.md) explain the origin token, per-fragment lifetimes and invalidation. Personalised content stays outside this integration.
+
+= Can I show a message when the home page is offline? =
+
+Under Caching, enable Offline home page and enter a short public message. Visit the public home page over HTTPS while online to install its service worker. On browsers with cookie-store support, a signed-out return to that same address can then show the offline message if the network fails. The offline screen and its icon are the only items stored. Public articles, account pages, basket contents and form submissions stay on the network.
+
+An existing application manifest or overlapping service worker takes priority. If a custom web app registers its own worker elsewhere in the same path, return true from the aceredis_offline_provider_active filter. On multisite, list the site IDs that should opt in. Each site uses its own scope and cache. The root of a path-based network is excluded so its worker cannot control sibling sites. Turning the setting off retires ARC’s registration on the next browser update or online home-page status check. Existing offline browsers need to reconnect to receive the change.
+
 == Changelog ==
+
+= 0.12.0 =
+* ARC respects gzip and Brotli refusals in the browser's Accept-Encoding header. WordPress and early cache hits validate compressed page data before sending it. ARC preserves existing Vary fields.
+* When Ace Popular Posts is available, the warmer can use its existing aggregate rankings for up to a quarter of each batch, capped at ten eligible pages. ARC collects no visitor histories. This option is off by default.
+* An optional offline home page offers a short public message to returning signed-out visitors in supported browsers. It stores the offline screen and icon. It respects existing web apps and requires explicit site IDs on multisite.
+* Theme developers can build critical CSS for an exact guest page and measured viewport. It requires one immutable local stylesheet, uses the ordinary link when a build does not match, and is off by default.
+* Varnish can assemble explicitly registered public text fragments with individual lifetimes. It requires matching origin and Varnish configuration. Direct visitors receive the inline text.
 
 = 0.11.1 =
 * The Caching tab recognises Ace Image Enhancer and offers the appropriate settings, activation or download link. Its image conversion can now work alongside ARC's page cache.
@@ -339,4 +370,4 @@ Cloudflare (optional, off by default). This plugin can ask Cloudflare to clear i
 
 OPcache command line commands send a signed request to this site's own address, so that the web server acts on its own OPcache. Nothing is sent anywhere else.
 
-JavaScript and CSS sources are included under assets/src. The [source for this release](https://github.com/AceMedia/Ace-Redis-Cache/tree/v0.11.1) includes package.json and webpack.config.js for rebuilding the distributed assets with npm ci and npm run build.
+JavaScript and CSS sources are included under assets/src. The [source for this release](https://github.com/AceMedia/Ace-Redis-Cache/tree/v0.12.0) includes package.json and webpack.config.js for rebuilding the distributed assets with npm ci and npm run build.

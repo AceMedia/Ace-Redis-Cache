@@ -30,7 +30,20 @@ if (function_exists('gzdecode') || function_exists('gzuncompress')) {
     }
     $connection->payload = 'gz6:' . $gzip;
     $_SERVER['HTTP_ACCEPT_ENCODING'] = 'gzip';
-    $check($manager->get_with_minification('fixture', true) === $gzip, 'valid gzip passthrough preserves encoded bytes');
+    $check($manager->get_with_minification('fixture', true, $wire) === $gzip && $wire === 'gzip', 'valid gzip passthrough preserves encoded bytes and reports the chosen coding');
+    foreach (['gzip;q=0', 'gzip;q=0, *;q=1', 'not-gzip', 'gzip;q=bogus'] as $header) {
+        $_SERVER['HTTP_ACCEPT_ENCODING'] = $header;
+        $check($manager->get_with_minification('fixture', true, $wire) === $good && $wire === null, 'explicit refusal or invalid gzip token returns readable HTML');
+    }
+    foreach (['GZIP; Q=0.5', '*;q=0.8'] as $header) {
+        $_SERVER['HTTP_ACCEPT_ENCODING'] = $header;
+        $check($manager->get_with_minification('fixture', true) === $gzip, 'explicit or wildcard acceptance preserves gzip');
+    }
+    $helper = new ReflectionMethod(AceMedia\RedisCache\StringHelper::class, 'encoding_quality');
+    $source = file($helper->getFileName());
+    $body = implode('', array_slice($source, $helper->getStartLine(), $helper->getEndLine() - $helper->getStartLine() - 1));
+    $early = file_get_contents(dirname(__DIR__) . '/assets/dropins/advanced-cache.php');
+    $check(strpos($early, $body) !== false, 'standalone early drop-in has the same coding negotiation as WordPress');
     unset($_SERVER['HTTP_ACCEPT_ENCODING']);
 } else {
     $connection->payload = 'gz6:' . $gzip;

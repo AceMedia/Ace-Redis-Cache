@@ -807,6 +807,27 @@ location ~* \.(css|js|png|jpg|jpeg|gif|webp|avif|svg|ico|woff|woff2|ttf|eot|otf|
                 \AceMedia\RedisCache\CloudflarePurge::render_settings_section((array) $settings);
                 \AceMedia\RedisCache\CacheWarmer::render_settings_section((array) $settings);
                 ?>
+                <h2><?php esc_html_e('Offline home page', 'ace-redis-cache'); ?></h2>
+                <div class="setting-field">
+                    <input type="hidden" name="aceredis_cache_settings[enable_service_worker]" value="0" />
+                    <label><input type="checkbox" name="aceredis_cache_settings[enable_service_worker]" value="1" <?php checked(!empty($settings['enable_service_worker'])); ?> /> <?php esc_html_e('Offer a public offline message when a signed-out visitor opens the home page without a connection', 'ace-redis-cache'); ?></label>
+                    <p class="description"><?php esc_html_e('ARC stores its own offline screen and icon. It leaves existing web apps in charge. On path-based multisite, individual subsites can use this feature, but the network root cannot claim their paths.', 'ace-redis-cache'); ?></p>
+                    <label for="aceredis-offline-message"><?php esc_html_e('Public offline message', 'ace-redis-cache'); ?></label>
+                    <input id="aceredis-offline-message" type="text" maxlength="240" name="aceredis_cache_settings[offline_message]" value="<?php echo esc_attr($settings['offline_message'] ?? ''); ?>" />
+                </div>
+                <?php if (is_multisite()) : ?>
+                    <div class="setting-field">
+                        <label for="aceredis-offline-sites"><?php esc_html_e('Site IDs allowed to use the offline home page', 'ace-redis-cache'); ?></label>
+                        <input id="aceredis-offline-sites" type="text" name="aceredis_cache_settings[offline_blog_ids]" value="<?php echo esc_attr($settings['offline_blog_ids'] ?? ''); ?>" />
+                        <p class="description"><?php esc_html_e('Separate site IDs with commas. An empty list enables no sites.', 'ace-redis-cache'); ?></p>
+                    </div>
+                <?php endif; ?>
+                <h2><?php esc_html_e('Critical CSS', 'ace-redis-cache'); ?></h2>
+                <div class="setting-field">
+                    <input type="hidden" name="aceredis_cache_settings[enable_critical_css]" value="0" />
+                    <label><input type="checkbox" name="aceredis_cache_settings[enable_critical_css]" value="1" <?php checked(!empty($settings['enable_critical_css'])); ?> /> <?php esc_html_e('Use verified critical CSS builds from the active theme', 'ace-redis-cache'); ?></label>
+                    <p class="description"><?php esc_html_e('For public pages with a matching build and one content-hashed theme stylesheet. Other pages use their normal stylesheet.', 'ace-redis-cache'); ?></p>
+                </div>
                 <h2><?php esc_html_e('Browser resource hints', 'ace-redis-cache'); ?></h2>
                 <div class="setting-field">
                     <input type="hidden" name="aceredis_cache_settings[enable_resource_hints]" value="0" />

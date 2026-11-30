@@ -216,7 +216,7 @@ class AdminInterface {
             
             add_action('admin_footer', [$this, 'inline_admin_scripts']);
             if (defined('WP_DEBUG') && WP_DEBUG) {
-                error_log('[Ace-Redis-Cache] Using inline fallback (compiled JS not found).');
+                Logger::problem('[Ace-Redis-Cache] Using inline fallback (compiled JS not found).');
             }
         }
     }
@@ -576,7 +576,7 @@ class AdminInterface {
     public function sanitize_settings($input) {
         $sanitized = [];
         if (defined('WP_DEBUG') && WP_DEBUG && isset($input['enable_transient_cache'])) {
-            error_log('Ace-Redis-Cache: admin sanitize incoming enable_transient_cache=' . (int)!empty($input['enable_transient_cache']));
+            Logger::trace('Ace-Redis-Cache: admin sanitize incoming enable_transient_cache=' . (int)!empty($input['enable_transient_cache']));
         }
         
         $sanitized['enabled'] = !empty($input['enabled']) ? 1 : 0;
@@ -668,7 +668,18 @@ class AdminInterface {
         $sanitized['wc_action_scheduler_batch_size'] = max(1, min(100, (int) ($input['wc_action_scheduler_batch_size'] ?? 10)));
         
         if (defined('WP_DEBUG') && WP_DEBUG) {
-            error_log('Ace-Redis-Cache: admin sanitize outgoing enable_transient_cache=' . ($sanitized['enable_transient_cache'] ?? 'NA') . ' dropin=' . ($sanitized['enable_object_cache_dropin'] ?? 'NA'));
+            Logger::trace('Ace-Redis-Cache: admin sanitize outgoing enable_transient_cache=' . ($sanitized['enable_transient_cache'] ?? 'NA') . ' dropin=' . ($sanitized['enable_object_cache_dropin'] ?? 'NA'));
+        }
+        // The plain form post (no JavaScript): switching the cache on, or changing where Redis
+        // is, has to find Redis answering, or the previous settings stay.
+        // phpcs:ignore WordPress.Security.NonceVerification.Missing -- options.php verified the nonce before this sanitiser runs.
+        if (isset($_POST['option_page']) && sanitize_key(wp_unslash($_POST['option_page'])) === 'aceredis_cache_settings') {
+            $previous = SettingsStore::get_settings([]);
+            $blocked = RedisConnection::save_blocked_by($previous, $sanitized);
+            if ($blocked !== null) {
+                add_settings_error(ACEREDIS_SETTINGS_OPTION, 'aceredis_connection_test_failed', $blocked['message'] . ' Your settings were left as they were.', 'error');
+                return is_array($previous) && $previous ? $previous : array_merge($sanitized, ['enabled' => 0]);
+            }
         }
         return $sanitized;
     }

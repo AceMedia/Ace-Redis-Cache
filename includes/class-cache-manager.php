@@ -95,6 +95,56 @@ class CacheManager {
         $this->redis_connection = $redis_connection;
         $this->settings = $settings;
         add_action($this->clear_job_hook, [$this, 'process_clear_cache_job']);
+        // After an outage in which an invalidation was missed, clear this site's pages once.
+        if ($redis_connection instanceof RedisConnection) {
+            RedisConnection::set_page_recovery([$this, 'flush_site_pages_after_outage']);
+        }
+    }
+
+    /**
+     * A delete, flush or replacement write did not reach Redis: if that is because Redis is
+     * unreachable, remember it so the stale entry is flushed when Redis returns.
+     *
+     * @param bool $always False for stores, which only matter on requests that change content.
+     */
+    public function note_missed_write($always = true) {
+        if (!$this->redis_connection || !method_exists($this->redis_connection, 'is_unavailable')
+            || !$this->redis_connection->is_unavailable() || !class_exists('\\Redis', false)) {
+            return;
+        }
+        if ($always || OutageMarker::write_matters()) {
+            OutageMarker::note();
+        }
+    }
+
+    /**
+     * This site's cached pages and block fragments, cleared once after Redis comes back from
+     * an outage during which an invalidation was missed. Never another site's keys.
+     *
+     * @return bool False when Redis could not be reached, so the marker is kept.
+     */
+    public function flush_site_pages_after_outage() {
+        if (!$this->redis_connection->get_connection()) {
+            return false;
+        }
+        // The marker is one file for the whole install, so on a network every site's pages go,
+        // each by its own host. Still nothing that belongs to another install.
+        $hosts = [$this->site_page_host()];
+        if (is_multisite() && function_exists('get_sites')) {
+            foreach ((array) get_sites(['number' => 500]) as $site) {
+                $hosts[] = strtolower((string) preg_replace('/:\d+$/', '', (string) $site->domain));
+            }
+        }
+        foreach (array_unique(array_filter($hosts)) as $host) {
+            foreach ([$this->cache_prefix, $this->minified_cache_prefix, 'ace:1:fresh:' . $this->cache_prefix] as $prefix) {
+                $this->delete_keys_non_blocking($this->scan_keys($prefix . '*:' . $host . ':v*'));
+            }
+        }
+        if (class_exists(__NAMESPACE__ . '\\BlockCache') && ($blocks = BlockCache::instance()) && method_exists($blocks, 'flush')) {
+            try { $blocks->flush(false); } catch (\Throwable $t) {}
+        }
+        do_action('aceredis_outage_recovered');
+        return true;
     }
     
     /**
@@ -219,6 +269,7 @@ class CacheManager {
     public function delete_key($key) {
         $redis = $this->redis_connection->get_connection();
         if (!$redis) {
+            $this->note_missed_write();
             return false;
         }
         
@@ -226,7 +277,7 @@ class CacheManager {
             return (bool) $redis->del($key);
         } catch (\Throwable $e) {
             if (defined('WP_DEBUG') && WP_DEBUG) {
-                error_log('Ace Redis Cache: Failed to delete key ' . $key . ': ' . $e->getMessage());
+                Logger::problem('Ace Redis Cache: Failed to delete key ' . $key . ': ' . $e->getMessage());
             }
             return false;
         }
@@ -292,6 +343,8 @@ class CacheManager {
             
             if ($deleted !== null) {
                 $total_deleted += $deleted;
+            } else {
+                $this->note_missed_write();
             }
         }
         
@@ -322,6 +375,8 @@ class CacheManager {
 
             if ($deleted !== null) {
                 $total_deleted += (int) $deleted;
+            } else {
+                $this->note_missed_write();
             }
         }
 
@@ -440,6 +495,7 @@ class CacheManager {
 
         $redis = $this->redis_connection ? $this->redis_connection->get_connection() : null;
         if (!$redis) {
+            $this->note_missed_write();
             $job['status'] = 'failed';
             $job['error'] = 'Redis connection unavailable';
             $job['updated_at'] = time();
@@ -764,12 +820,16 @@ class CacheManager {
             }
         }
         
-        return $this->redis_connection->retry_operation(function($redis) use ($key, $value, $ttl) {
+        $stored = $this->redis_connection->retry_operation(function($redis) use ($key, $value, $ttl) {
             // For non-string values, serialize before compression decision
             $payload = is_string($value) ? $value : serialize($value);
             $store = $this->maybe_compress($payload, 'object');
             return $redis->setex($key, $ttl, $store);
-        }) ?: false;
+        });
+        if ($stored === null) {
+            $this->note_missed_write(false);
+        }
+        return $stored ?: false;
     }
 
     /**
@@ -902,9 +962,13 @@ class CacheManager {
      * @return bool Success status
      */
     public function delete($key) {
-        return $this->redis_connection->retry_operation(function($redis) use ($key) {
+        $deleted = $this->redis_connection->retry_operation(function($redis) use ($key) {
             return $redis->del($key) > 0;
-        }) ?: false;
+        });
+        if ($deleted === null) {
+            $this->note_missed_write();
+        }
+        return $deleted ?: false;
     }
     
     /**
@@ -1007,6 +1071,7 @@ class CacheManager {
         
         $redis = $this->redis_connection->get_connection();
         if (!$redis) {
+            $this->note_missed_write(false);
             return false;
         }
         
@@ -1017,8 +1082,8 @@ class CacheManager {
             // Store the minified copy only. Until 0.9.2 the original was written beside it "as a
             // fallback", but the read path only reaches the original when the minified key is
             // missing, and both carried the same TTL, so the second copy was never served: it
-            // just doubled every minifying site's page cache (Sheff: 590 MB of a full 3 GB Redis,
-            // 10 Nov 2026). A page that fails to minify is still stored under the original key.
+            // just doubled every minifying site's page cache (590 MB of a full 3 GB Redis on one
+            // site, 10 Nov 2026). A page that fails to minify is still stored under the original key.
             try {
                 $minified_content = $minifier->minify_output($content);
                 $minified_key = $this->minified_cache_prefix . $key;
@@ -1084,7 +1149,7 @@ class CacheManager {
             return null;
         } catch (\RedisException $e) {
             $this->page_cache_read_failed = true;
-            error_log('Ace Redis Cache: page-cache read unavailable; rendering uncached for this request.');
+            Logger::problem('Ace Redis Cache: page-cache read unavailable; rendering uncached for this request.');
             return null;
         }
     }
@@ -1281,7 +1346,7 @@ class CacheManager {
             if (!is_string($out)) {
                 if (!$logged_once && defined('WP_DEBUG') && WP_DEBUG) {
                     $logged_once = true;
-                    error_log('Ace-Redis-Cache: Brotli payload unavailable or invalid; treating as a cache miss.');
+                    Logger::problem('Ace-Redis-Cache: Brotli payload unavailable or invalid; treating as a cache miss.');
                 }
                 return null;
             }
@@ -1305,7 +1370,7 @@ class CacheManager {
             if (!is_string($out)) {
                 if (!$logged_once && defined('WP_DEBUG') && WP_DEBUG) {
                     $logged_once = true;
-                    error_log('Ace-Redis-Cache: gzip payload invalid; treating as a cache miss.');
+                    Logger::problem('Ace-Redis-Cache: gzip payload invalid; treating as a cache miss.');
                 }
                 return null;
             }
@@ -1331,7 +1396,7 @@ class CacheManager {
         // previously broke production (a NONE read of igbinary entries served gz6:/binary blobs), and it
         // is what makes flipping the page connection to SERIALIZER_NONE safe: stale igbinary entries
         // self-heal as misses and get rewritten raw, no perfectly-timed flush required.
-        if (!$logged_once && (defined('WP_DEBUG') && WP_DEBUG)) { $logged_once = true; error_log('Ace-Redis-Cache: foreign page-cache value (no marker); treating as miss.'); }
+        if (!$logged_once && (defined('WP_DEBUG') && WP_DEBUG)) { $logged_once = true; Logger::problem('Ace-Redis-Cache: foreign page-cache value (no marker); treating as miss.'); }
         return null;
     }
 
@@ -1371,6 +1436,7 @@ class CacheManager {
     public function delete_with_minification($key) {
         $redis = $this->redis_connection->get_connection();
         if (!$redis) {
+            $this->note_missed_write();
             return false;
         }
         
@@ -1399,6 +1465,7 @@ class CacheManager {
     public function flush_all_cache() {
         $redis = $this->redis_connection->get_connection();
         if (!$redis) {
+            $this->note_missed_write();
             return false;
         }
         

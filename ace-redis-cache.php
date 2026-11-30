@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Ace Redis Cache
  * Description: Smart Redis-powered caching with WordPress Block API support and configurable exclusions for any plugins.
- * Version: 0.10.3
+ * Version: 0.10.4
  * Author: Ace Media
  * Requires at least: 5.0
  * Requires PHP: 7.4
@@ -27,7 +27,7 @@ unset($aceredis_old, $aceredis_new);
 // aceredis-source-only:end
 
 // Define plugin constants
-define('ACEREDIS_CACHE_VERSION', '0.10.3');
+define('ACEREDIS_CACHE_VERSION', '0.10.4');
 define('ACEREDIS_CACHE_PLUGIN_FILE', __FILE__);
 define('ACEREDIS_CACHE_PLUGIN_PATH', plugin_dir_path(__FILE__));
 define('ACEREDIS_CACHE_PLUGIN_URL', plugin_dir_url(__FILE__));
@@ -182,10 +182,10 @@ class AceRedisCacheBootstrap {
                 }
             }
             // If we reach here and WP_DEBUG enabled, log miss once.
-            if (defined('WP_DEBUG') && WP_DEBUG) {
+            if (defined('WP_DEBUG') && WP_DEBUG && $class !== 'Logger') {
                 static $logged = [];
                 if (!isset($logged[$class])) {
-                    error_log('[Ace-Redis-Cache] Autoloader miss for class ' . $class . ' tried [' . $class_file . ', ' . $alt_file . ']');
+                    \AceMedia\RedisCache\Logger::problem('[Ace-Redis-Cache] Autoloader miss for class ' . $class . ' tried [' . $class_file . ', ' . $alt_file . ']');
                     $logged[$class] = true;
                 }
             }
@@ -247,24 +247,62 @@ class AceRedisCacheBootstrap {
     /**
      * Plugin deactivation
      */
-    public function on_deactivation() {
+    public function on_deactivation($network_deactivating = false) {
         // Call plugin deactivation if available
         if ($this->plugin && method_exists($this->plugin, 'on_deactivation')) {
             $this->plugin->on_deactivation();
         }
+
+        // Leave nothing of ours behind in wp-content. On a network the drop-ins serve every
+        // site, so they only go when the plugin is deactivated for the whole network.
+        if (!is_multisite() || $network_deactivating) {
+            self::remove_own_dropins();
+        }
         
         // Flush rewrite rules
         flush_rewrite_rules();
+    }
+
+    /**
+     * Remove object-cache.php and advanced-cache.php from wp-content if, and only if, each
+     * carries this plugin's signature, plus our outage markers. A drop-in that belongs to
+     * another plugin or to the host is never touched. This plugin never writes the WP_CACHE
+     * line to wp-config.php, so there is none of ours to take out.
+     */
+    public static function remove_own_dropins() {
+        if (!defined('WP_CONTENT_DIR') || !class_exists('AceMedia\\RedisCache\\DropinManager')) {
+            return;
+        }
+        // The object cache holds this request's data: empty our namespace first so nothing
+        // old is waiting if the drop-in is installed again later.
+        if (function_exists('wp_cache_flush') && isset($GLOBALS['wp_object_cache']) && method_exists($GLOBALS['wp_object_cache'], 'purge_stale_generations')) {
+            try { wp_cache_flush(); } catch (\Throwable $e) {}
+        }
+        $dropins = array(
+            'object-cache.php'   => 'Ace Redis Cache Drop-In',
+            'advanced-cache.php' => 'Ace Redis Cache advanced-cache drop-in',
+        );
+        foreach ($dropins as $name => $signature) {
+            \AceMedia\RedisCache\DropinManager::manage(__DIR__ . '/assets/dropins/' . $name, WP_CONTENT_DIR . '/' . $name, $signature, false);
+        }
+        if (class_exists('AceMedia\\RedisCache\\OutageMarker')) {
+            \AceMedia\RedisCache\OutageMarker::clear();
+        }
+        delete_transient('aceredis_dropin_error');
     }
     
     /**
      * Plugin uninstallation
      */
     public static function on_uninstall() {
+        // Our drop-ins and marker files, if deactivation could not remove them.
+        self::remove_own_dropins();
+
         // Clean up options in the active storage scope.
         if (class_exists('AceMedia\\RedisCache\\SettingsStore')) {
             \AceMedia\RedisCache\SettingsStore::delete(ACEREDIS_SETTINGS_OPTION);
             \AceMedia\RedisCache\SettingsStore::delete('aceredis_cache_dismissed_version');
+            \AceMedia\RedisCache\SettingsStore::delete('aceredis_dropin_version');
         } else {
             delete_option(ACEREDIS_SETTINGS_OPTION);
             delete_site_option(ACEREDIS_SETTINGS_OPTION);

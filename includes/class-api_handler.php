@@ -775,8 +775,17 @@ class API_Handler {
             
             // Fetch current settings to detect no-op saves & diff
             // Mark in-flight save so any get_option during this request reflects new intent
-            $this->saving_settings = true;
             $old_settings = SettingsStore::get_settings([]);
+            // Switching the cache on, or changing where Redis is: make sure it answers first (#49).
+            $blocked = RedisConnection::save_blocked_by($old_settings, $sanitized_settings);
+            if ($blocked !== null) {
+                return new \WP_Error(
+                    'aceredis_connection_test_failed',
+                    $blocked['message'] . ' Your settings were left as they were.',
+                    ['status' => 409, 'reason' => $blocked['reason'], 'settings_saved' => false]
+                );
+            }
+            $this->saving_settings = true;
             if (defined('WP_DEBUG') && WP_DEBUG) {
                 $old_flag_dbg = is_array($old_settings) ? ($old_settings['enable_transient_cache'] ?? 'MISS') : 'NA';
                 $new_flag_dbg = $sanitized_settings['enable_transient_cache'] ?? 'MISS';
@@ -785,7 +794,7 @@ class API_Handler {
                     $ov = $old_settings[$k] ?? null;
                     if ($ov !== $v) { $diff_keys[] = $k; }
                 }
-                error_log('Ace-Redis-Cache: pre-update diff transient_old=' . $old_flag_dbg . ' transient_new=' . $new_flag_dbg . ' diff_keys=' . implode(',', $diff_keys));
+                Logger::trace('Ace-Redis-Cache: pre-update diff transient_old=' . $old_flag_dbg . ' transient_new=' . $new_flag_dbg . ' diff_keys=' . implode(',', $diff_keys));
             }
 
             // Primary update attempt
@@ -833,7 +842,7 @@ class API_Handler {
             $stored_flag = is_array($stored) ? ($stored['enable_transient_cache'] ?? 'MISS') : 'NA';
             $raw_flag = is_array($raw_db) ? ($raw_db['enable_transient_cache'] ?? 'MISS') : 'NA';
             if (defined('WP_DEBUG') && WP_DEBUG) {
-                error_log('Ace-Redis-Cache: post-update verify result=' . var_export($result, true) . ' wanted=' . ($sanitized_settings['enable_transient_cache'] ?? 'NA') . ' stored=' . $stored_flag . ' raw=' . $raw_flag);
+                Logger::trace('Ace-Redis-Cache: post-update verify result=' . var_export($result, true) . ' wanted=' . ($sanitized_settings['enable_transient_cache'] ?? 'NA') . ' stored=' . $stored_flag . ' raw=' . $raw_flag);
             }
 
             // If wanted 1 but stored/raw inconsistent, drive multiple corrective strategies
@@ -846,31 +855,31 @@ class API_Handler {
                 $raw2 = $this->raw_db_get_option(ACEREDIS_SETTINGS_OPTION);
                 $raw2_flag = is_array($raw2) ? ($raw2['enable_transient_cache'] ?? 'MISS') : 'NA';
                 if (defined('WP_DEBUG') && WP_DEBUG) {
-                    error_log('Ace-Redis-Cache: forced-sql transient stored=' . $stored2_flag . ' raw=' . $raw2_flag . ' forced_result=' . var_export($forced_sql, true));
+                    Logger::trace('Ace-Redis-Cache: forced-sql transient stored=' . $stored2_flag . ' raw=' . $raw2_flag . ' forced_result=' . var_export($forced_sql, true));
                 }
                 // Step 2: if raw=1 but stored still 0, forcibly delete option and re-add (WordPress core path) to rebuild caches
 
     // (override_option_during_save moved to end of class)
                 if ((int)$raw2_flag === 1 && (int)$stored2_flag !== 1) {
-                    if (defined('WP_DEBUG') && WP_DEBUG) error_log('Ace-Redis-Cache: rewrite fallback delete+add because stored mismatch despite raw=1');
+                    if (defined('WP_DEBUG') && WP_DEBUG) Logger::trace('Ace-Redis-Cache: rewrite fallback delete+add because stored mismatch despite raw=1');
                     SettingsStore::delete(ACEREDIS_SETTINGS_OPTION);
                     SettingsStore::update_settings($raw2);
                     $this->purge_option_caches(); // After delete+add path
                     $stored3 = SettingsStore::get_settings([]);
                     $stored3_flag = is_array($stored3) ? ($stored3['enable_transient_cache'] ?? 'MISS') : 'NA';
-                    if (defined('WP_DEBUG') && WP_DEBUG) error_log('Ace-Redis-Cache: rewrite fallback post-add stored=' . $stored3_flag);
+                    if (defined('WP_DEBUG') && WP_DEBUG) Logger::trace('Ace-Redis-Cache: rewrite fallback post-add stored=' . $stored3_flag);
                     // Step 2a: if still stale in this request, force a fresh scoped read once more.
                     if ((int)$stored3_flag !== 1 && (int)$raw2_flag === 1) {
                         $stored3b = SettingsStore::get_settings([]);
                         $stored3b_flag = is_array($stored3b) ? ($stored3b['enable_transient_cache'] ?? 'MISS') : 'NA';
-                        if (defined('WP_DEBUG') && WP_DEBUG) error_log('Ace-Redis-Cache: post refresh stored=' . $stored3b_flag);
+                        if (defined('WP_DEBUG') && WP_DEBUG) Logger::trace('Ace-Redis-Cache: post refresh stored=' . $stored3b_flag);
                     }
                 }
                 // Step 3: final attempt – if still not 1, override return payload but mark warning (so UI reflects true desired state even if get_option stale inside this request)
                 $final_check = SettingsStore::get_settings([]);
                 $final_flag_check = is_array($final_check) ? ($final_check['enable_transient_cache'] ?? 0) : 0;
                 if ((int)$final_flag_check !== 1) {
-                    if (defined('WP_DEBUG') && WP_DEBUG) error_log('Ace-Redis-Cache: final mismatch after all corrections – reporting soft success with warning');
+                    if (defined('WP_DEBUG') && WP_DEBUG) Logger::trace('Ace-Redis-Cache: final mismatch after all corrections – reporting soft success with warning');
                     $response_data = [
                         'message' => 'Saved with warning: transient flag may appear off until next request.',
                         'settings_changed' => true,
@@ -944,10 +953,10 @@ class API_Handler {
                 @wp_cache_delete('notoptions', 'options');
             }
             if (defined('WP_DEBUG') && WP_DEBUG) {
-                error_log('Ace-Redis-Cache: normalised autoload (was ' . $before . ') -> no for aceredis_cache_settings');
+                Logger::trace('Ace-Redis-Cache: normalised autoload (was ' . $before . ') -> no for aceredis_cache_settings');
             }
         } elseif (defined('WP_DEBUG') && WP_DEBUG) {
-            error_log('Ace-Redis-Cache: autoload already no for aceredis_cache_settings');
+            Logger::trace('Ace-Redis-Cache: autoload already no for aceredis_cache_settings');
         }
     }
 
@@ -959,7 +968,7 @@ class API_Handler {
         if ($this->saving_settings && $this->after_update_option && is_array($this->last_saved_settings)) {
             if (!empty($this->last_saved_settings['enable_transient_cache'])) {
                 if (defined('WP_DEBUG') && WP_DEBUG && (!is_array($value) || empty($value['enable_transient_cache']))) {
-                    error_log('Ace-Redis-Cache: override_option_during_save supplying in-flight transient=1');
+                    Logger::trace('Ace-Redis-Cache: override_option_during_save supplying in-flight transient=1');
                 }
                 return $this->last_saved_settings;
             }
@@ -993,7 +1002,7 @@ class API_Handler {
         $serialized = maybe_serialize($value);
         $result = $wpdb->update($table, ['option_value' => $serialized], ['option_name' => $option]);
         if (defined('WP_DEBUG') && WP_DEBUG) {
-            error_log('Ace-Redis-Cache: force_update_option_row update result=' . var_export($result, true));
+            Logger::trace('Ace-Redis-Cache: force_update_option_row update result=' . var_export($result, true));
         }
         // Bust object cache if present
         if (function_exists('wp_cache_delete')) { @wp_cache_delete($option, 'options'); }
@@ -1749,7 +1758,7 @@ class API_Handler {
             } else {
                 // Leave disabled to avoid clobbering existing drop-in
                 if (defined('WP_DEBUG') && WP_DEBUG) {
-                    error_log('Ace-Redis-Cache: Detected foreign object-cache.php drop-in; not replacing.');
+                    Logger::trace('Ace-Redis-Cache: Detected foreign object-cache.php drop-in; not replacing.');
                 }
             }
         }

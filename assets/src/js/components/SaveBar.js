@@ -1,7 +1,7 @@
 /**
  * SaveBar Component for Ace Redis Cache
  * 
- * Inspired by GlossPress SaveBar - provides a fixed bottom save bar
+ * Provides a fixed bottom save bar
  * with save status messages, unsaved changes tracking and immediate auto-save
  *
  * @package AceMedia\RedisCache

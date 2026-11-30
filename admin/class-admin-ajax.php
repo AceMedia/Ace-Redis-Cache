@@ -252,6 +252,13 @@ class AdminAjax {
                 $this->send_response('Invalid settings provided', false);
                 return;
             }
+
+            // Switching the cache on, or changing where Redis is: make sure it answers first.
+            $blocked = RedisConnection::save_blocked_by($old_settings, $validated_settings);
+            if ($blocked !== null) {
+                $this->send_response($blocked['message'] . ' Your settings were left as they were.', false);
+                return;
+            }
             
             // Save the settings
             $saved = SettingsStore::update_settings($validated_settings);

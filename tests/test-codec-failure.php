@@ -4,6 +4,7 @@ define('ABSPATH', __DIR__ . '/');
 function add_action(...$args) {}
 function get_option($key, $default = false) { return $default; }
 require dirname(__DIR__) . '/includes/class-string-helper.php';
+require dirname(__DIR__) . '/includes/class-logger.php';
 require dirname(__DIR__) . '/includes/class-cache-manager.php';
 $connection = new class {
     public $payload;

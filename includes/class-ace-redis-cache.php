@@ -71,6 +71,19 @@ class AceRedisCache {
     private $li_group_resolved = false;
     /** @var LoggedInPageCache|null Collects nonce actions and marks the toolbar on a signed-in miss. */
     private $li_render = null;
+    /** @var bool ACEREDIS_DISABLED is set: settings screen only, no Redis, no caching hooks. */
+    private $switched_off = false;
+    /** @var array|null The saved settings, kept for the settings screen while switched off. */
+    private $saved_settings = null;
+    /** @var string Why this request is not page cached ('' when it is, or when that is not a page). */
+    private $bypass_reason = '';
+    /** @var string Which WooCommerce rule kept this request out of the cache. */
+    private $wc_bypass_reason = '';
+
+    /** @return bool Whether wp-config.php has the emergency off switch set. */
+    public static function is_switched_off() {
+        return defined('ACEREDIS_DISABLED') && ACEREDIS_DISABLED;
+    }
     
     /**
      * Constructor
@@ -303,6 +316,14 @@ class AceRedisCache {
         if (!isset($loaded['ttl_object']) && isset($this->settings['ttl'])) {
             $this->settings['ttl_object'] = (int) $this->settings['ttl'];
         }
+
+        // Emergency off switch (#50): run as if the cache were switched off, without touching
+        // the saved settings, which the settings screen still shows.
+        if (self::is_switched_off()) {
+            $this->switched_off = true;
+            $this->saved_settings = $this->settings;
+            $this->settings['enabled'] = 0;
+        }
     }
     
     /**
@@ -320,14 +341,15 @@ class AceRedisCache {
         
         // Check if cache is enabled before initializing Redis components
         if (empty($this->settings['enabled'])) {
+            $shown_settings = $this->switched_off && is_array($this->saved_settings) ? $this->saved_settings : $this->settings;
             // Still initialize API handler for admin interface (without Redis components)
-            $this->api_handler = new \AceMedia\RedisCache\API_Handler(null, null, $this->settings);
+            $this->api_handler = new \AceMedia\RedisCache\API_Handler(null, null, $shown_settings);
             
             // Admin interface (only for admin)
             if (is_admin()) {
                 $this->admin_interface = new AdminInterface(
                     null, // No cache manager when disabled
-                    $this->settings,
+                    $shown_settings,
                     $this->plugin_url,
                     $this->plugin_version
                 );
@@ -400,6 +422,16 @@ class AceRedisCache {
      * Setup WordPress hooks
      */
     private function setup_hooks() {
+        if ($this->switched_off) {
+            // Off switch: the settings screen and its notices, nothing else.
+            add_action('admin_notices', [$this, 'show_switched_off_notice']);
+            add_action('network_admin_notices', [$this, 'show_switched_off_notice']);
+            add_action('admin_notices', [$this, 'show_dropin_error_notice']);
+            if (is_admin() && $this->admin_interface) {
+                $this->admin_interface->setup_hooks();
+            }
+            return;
+        }
         // Keep a Varnish in front of the site in step with page-cache purges (no-op without one).
         VarnishBridge::boot();
         // Block HTML cache (off unless enabled in settings or by ACEREDIS_BLOCK_CACHE).
@@ -416,8 +448,11 @@ class AceRedisCache {
         add_filter('pre_update_site_option_' . ACEREDIS_SETTINGS_OPTION, [$this, 'pre_update_site_settings_trace'], 10, 3);
 
         // Trace reads to detect external mutation (low priority to run after other filters).
-        add_filter('option_' . ACEREDIS_SETTINGS_OPTION, [$this, 'trace_option_read'], 9999, 1);
-        add_filter('site_option_' . ACEREDIS_SETTINGS_OPTION, [$this, 'trace_option_read'], 9999, 1);
+        // Only when asked for: define('ACEREDIS_DEBUG_TRACE', true).
+        if (Logger::tracing()) {
+            add_filter('option_' . ACEREDIS_SETTINGS_OPTION, [$this, 'trace_option_read'], 9999, 1);
+            add_filter('site_option_' . ACEREDIS_SETTINGS_OPTION, [$this, 'trace_option_read'], 9999, 1);
+        }
 
         // wp-admin query cache: invalidation hooks run everywhere, the cached reads only in wp-admin.
         AdminQueryCache::configure($this->settings);
@@ -481,7 +516,166 @@ class AceRedisCache {
         // Frontend caching hooks (only if enabled, not admin, and cache manager exists)
         if (!is_admin() && $this->settings['enabled'] && $this->cache_manager) {
             $this->setup_caching_hooks();
+            // Say why a page is not being cached (#54), once WordPress knows this is a page.
+            add_action('send_headers', [$this, 'send_bypass_reason_header'], 0);
         }
+    }
+
+    /** Settings screen notice while the off switch is set. */
+    public function show_switched_off_notice() {
+        if (!current_user_can('manage_options')) {
+            return;
+        }
+        // On this plugin's settings screen and the Plugins screen, not across all of wp-admin.
+        $screen = function_exists('get_current_screen') ? get_current_screen() : null;
+        $screen_id = $screen ? (string) $screen->id : '';
+        if (strpos($screen_id, 'ace-redis-cache') === false && strpos($screen_id, 'plugins') !== 0) {
+            return;
+        }
+        echo '<div class="notice notice-warning"><p><strong>Ace Redis Cache:</strong> '
+            . esc_html__('The off switch is set (ACEREDIS_DISABLED in wp-config.php). Nothing is being cached and no Redis connection is opened. Remove that line to switch the cache back on.', 'ace-redis-cache')
+            . '</p></div>';
+    }
+
+    /**
+     * The X-AceRedisCache value: a status, and the reason when there is one to give.
+     *
+     * @param string $status HIT, MISS or BYPASS.
+     * @param string $reason Short machine readable reason, or ''.
+     * @param bool   $expose False leaves the reason out.
+     * @return string
+     */
+    public static function cache_status_value($status, $reason = '', $expose = true) {
+        $reason = trim(strtolower((string) preg_replace('/[^A-Za-z0-9_]+/', '_', (string) $reason)), '_');
+        return ($reason !== '' && $expose) ? $status . '; reason=' . $reason : (string) $status;
+    }
+
+    /** Send the cache status header for this response (the last one sent wins). */
+    private function send_cache_status($status, $reason = '') {
+        if (headers_sent()) {
+            return;
+        }
+        /**
+         * Whether to say in the X-AceRedisCache header why a page was not cached.
+         *
+         * @param bool   $expose Default true.
+         * @param string $reason The reason about to be sent.
+         * @param string $status HIT, MISS or BYPASS.
+         */
+        $expose = (bool) apply_filters('aceredis_expose_bypass_reason', true, $reason, $status);
+        header('X-AceRedisCache: ' . self::cache_status_value($status, $reason, $expose));
+    }
+
+    /**
+     * On send_headers: a front-end page this request decided not to cache says why. Also drops
+     * the reason advanced-cache.php sent (it runs before filters exist) when a site has
+     * switched reasons off.
+     */
+    public function send_bypass_reason_header() {
+        if (headers_sent()) {
+            return;
+        }
+        if ($this->bypass_reason !== '') {
+            $this->send_cache_status('BYPASS', $this->bypass_reason);
+            return;
+        }
+        foreach (headers_list() as $line) {
+            if (stripos($line, 'X-AceRedisCache:') === 0 && strpos($line, '; reason=') !== false
+                && !apply_filters('aceredis_expose_bypass_reason', true, '', 'BYPASS')) {
+                header('X-AceRedisCache: ' . trim(substr($line, 16, strpos($line, '; reason=') - 16)));
+            }
+        }
+    }
+
+    /**
+     * The validator for a stored page: when it was stored and an ETag naming that copy.
+     * advanced-cache.php builds the same ETag from the same freshness marker.
+     *
+     * @return array{stored_at:int,etag:string}|null
+     */
+    private function page_validator($cache_key) {
+        try {
+            $redis = $this->cache_manager ? $this->cache_manager->get_raw_client() : null;
+            $marker = $redis ? $redis->rawCommand('GET', 'ace:1:fresh:' . $cache_key) : false;
+        } catch (\Throwable $t) {
+            return null;
+        }
+        if (!is_string($marker) || (int) $marker <= 0) {
+            return null;
+        }
+        $stored_at = (int) $marker;
+        return ['stored_at' => $stored_at, 'etag' => self::page_etag($cache_key, $stored_at)];
+    }
+
+    /** Weak, so the compressed and plain copies of one stored page share it. */
+    public static function page_etag($cache_key, $stored_at) {
+        return 'W/"arc-' . (int) $stored_at . '-' . substr(md5((string) $cache_key), 0, 12) . '"';
+    }
+
+    /**
+     * Does the browser or crawler already hold this stored copy? If-None-Match decides when
+     * present (RFC 9110); otherwise If-Modified-Since against the time the page was stored.
+     *
+     * @param string $etag
+     * @param int    $stored_at
+     * @param string $if_none_match     Request header, or ''.
+     * @param string $if_modified_since Request header, or ''.
+     * @return bool
+     */
+    public static function conditional_request_matches($etag, $stored_at, $if_none_match, $if_modified_since) {
+        $if_none_match = trim((string) $if_none_match);
+        if ($if_none_match !== '') {
+            if ($if_none_match === '*') {
+                return true;
+            }
+            $opaque = preg_replace('#^W/#', '', (string) $etag);
+            foreach (explode(',', $if_none_match) as $candidate) {
+                if (preg_replace('#^W/#', '', trim($candidate)) === $opaque) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        $if_modified_since = trim((string) $if_modified_since);
+        if ($if_modified_since === '' || (int) $stored_at <= 0) {
+            return false;
+        }
+        $since = strtotime($if_modified_since);
+        return $since !== false && $since >= (int) $stored_at;
+    }
+
+    /**
+     * On a page cache hit: send the validator, and answer 304 Not Modified with no body when
+     * the request already has this copy (#53). Not for signed-in copies or pages with live
+     * blocks, whose body differs between requests. Returns true when the 304 was sent.
+     */
+    private function maybe_send_not_modified($cache_key) {
+        if (headers_sent() || $this->enable_dynamic_block_placeholders || $this->dynamic_placeholders_enabled) {
+            return false;
+        }
+        if ((defined('ACEREDIS_CONDITIONAL') && !ACEREDIS_CONDITIONAL) || !apply_filters('aceredis_conditional_requests', true, $cache_key)) {
+            return false;
+        }
+        $validator = $this->page_validator($cache_key);
+        if ($validator === null) {
+            return false;
+        }
+        header('ETag: ' . $validator['etag']);
+        // Last-Modified only beside explicit cache headers: on its own it lets a browser guess
+        // a freshness lifetime and reuse a page without asking.
+        if (!empty($this->settings['enable_browser_cache_headers'])) {
+            header('Last-Modified: ' . gmdate('D, d M Y H:i:s', $validator['stored_at']) . ' GMT');
+        }
+        $if_none_match = isset($_SERVER['HTTP_IF_NONE_MATCH']) && is_string($_SERVER['HTTP_IF_NONE_MATCH']) ? sanitize_text_field(wp_unslash($_SERVER['HTTP_IF_NONE_MATCH'])) : '';
+        $if_modified_since = isset($_SERVER['HTTP_IF_MODIFIED_SINCE']) && is_string($_SERVER['HTTP_IF_MODIFIED_SINCE']) ? sanitize_text_field(wp_unslash($_SERVER['HTTP_IF_MODIFIED_SINCE'])) : '';
+        if (!self::conditional_request_matches($validator['etag'], $validator['stored_at'], $if_none_match, $if_modified_since)) {
+            return false;
+        }
+        status_header(304);
+        foreach (['Content-Length', 'Content-Encoding', 'Content-Type'] as $name) {
+            header_remove($name);
+        }
+        return true;
     }
 
     /**
@@ -515,6 +709,8 @@ class AceRedisCache {
         // Full page cache (if enabled)
         if ($page_mode && !empty($this->settings['enable_page_cache'])) {
             $this->setup_full_page_cache();
+        } elseif (!empty($this->settings['enable_page_cache']) && !is_admin() && !wp_doing_ajax() && !$this->is_rest_request()) {
+            $this->bypass_reason = is_user_logged_in() ? 'logged_in' : ($this->wc_bypass_reason ?: 'excluded_path');
         }
 
         // Object-level caching (transients) if enabled
@@ -614,7 +810,7 @@ class AceRedisCache {
             add_filter('redirect_canonical', function($redirect_url, $requested_url){
                 // Log only when redirecting to a bare ?p= form (numeric) to catch stale permalink situations.
                 if ($redirect_url && preg_match('#[?&]p=\d+#', $redirect_url) && strpos($requested_url, '?p=') === false) {
-                    error_log('AceRedisCache CanonicalDebug: requested=' . $requested_url . ' redirect=' . $redirect_url);
+                    Logger::trace('AceRedisCache CanonicalDebug: requested=' . $requested_url . ' redirect=' . $redirect_url);
                 }
                 return $redirect_url;
             }, 999, 2);
@@ -812,6 +1008,7 @@ class AceRedisCache {
 
         // Never cache WooCommerce cart/session sensitive requests.
         if ($this->is_woocommerce_uncacheable_request($request_uri, $path)) {
+            $this->bypass_reason = $this->wc_bypass_reason ?: 'excluded_path';
             return false;
         }
 
@@ -835,22 +1032,25 @@ class AceRedisCache {
         // never a crawler rendering and the crawler never gets the reader's placeholders. The drop-in
         // honours the same rule from the tokens published in maybe_publish_page_key_inputs().
         if ($this->is_crawler_bypass_request($path)) {
-            if (!headers_sent()) { header('X-AceRedisCache: BYPASS crawler'); }
+            $this->bypass_reason = 'crawler';
             return false;
         }
         
         // Signed-in visitors only when the signed-in page cache covers their group.
         if (is_user_logged_in() && $this->logged_in_page_cache_group() === null) {
+            $this->bypass_reason = 'logged_in';
             return false;
         }
         
         // Don't cache POST requests. Guard the superglobal: under CLI (the flock'd wp-cron.php) there is no
         // REQUEST_METHOD, and the unguarded access threw a PHP Warning every run — enough to bloat error_log.
         if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET') {
+            $this->bypass_reason = 'method';
             return false;
         }
 
         if (!empty($this->settings['exclude_sitemaps']) && $this->is_sitemap_request()) {
+            $this->bypass_reason = 'excluded_path';
             return false;
         }
 
@@ -863,6 +1063,7 @@ class AceRedisCache {
                     continue;
                 }
                 if (stripos($request_uri, $pattern) !== false) {
+                    $this->bypass_reason = 'excluded_path';
                     return false;
                 }
             }
@@ -905,12 +1106,14 @@ class AceRedisCache {
         foreach ($_COOKIE as $cookie_name => $cookie_value) {
             foreach ($session_cookies as $prefix) {
                 if (strpos((string) $cookie_name, $prefix) === 0 && (string) $cookie_value !== '') {
+                    $this->wc_bypass_reason = 'cookie';
                     return true;
                 }
             }
         }
 
         if ($path !== '' && preg_match('#(^|/)(basket|cart|checkout|my-account|register|lost-password|customer-logout|order-pay|order-received|view-order|edit-account|add-payment-method|payment-methods|set-default-payment-method|delete-payment-method)(/|$)#i', $path)) {
+            $this->wc_bypass_reason = 'excluded_path';
             return true;
         }
 
@@ -919,10 +1122,12 @@ class AceRedisCache {
             ($rest_route !== '' && preg_match('#^/wc/store/v1/(cart|checkout)(?:/|$)#i', $rest_route)) ||
             ($request_uri !== '' && preg_match('#[?&]rest_route=(?:%2F|/)?wc(?:%2F|/)store(?:%2F|/)v1(?:%2F|/)(cart|checkout)(?:%2F|/|[&\#]|$)#i', $request_uri))
         ) {
+            $this->wc_bypass_reason = 'excluded_path';
             return true;
         }
 
         if (isset($_GET['wc-ajax']) || isset($_GET['add-to-cart']) || isset($_GET['remove_item']) || isset($_GET['undo_item'])) {
+            $this->wc_bypass_reason = 'query_string';
             return true;
         }
 
@@ -931,10 +1136,12 @@ class AceRedisCache {
             isset($_GET['password-reset']) ||
             isset($_GET['key'])
         ) {
+            $this->wc_bypass_reason = 'query_string';
             return true;
         }
 
         if ($request_uri !== '' && preg_match('#[?&](wc-ajax|add-to-cart|remove_item|undo_item|password-reset|key)=#i', $request_uri)) {
+            $this->wc_bypass_reason = 'query_string';
             return true;
         }
 
@@ -1169,7 +1376,7 @@ class AceRedisCache {
         $this->page_cache_started = true;
         $li = $this->is_logged_in_variant();
         if ($this->singular_response_is_private() || self::headers_disallow_shared_cache($this->headers_for_store_check())) {
-            if (!headers_sent()) header('X-AceRedisCache: BYPASS private');
+            $this->send_cache_status('BYPASS', 'private_response');
             return;
         }
         if ($this->is_admin_auth_or_system_request()) {
@@ -1179,7 +1386,7 @@ class AceRedisCache {
         // live-odds pages): neither serve a stored copy nor store this one, and drop any copy stored
         // before the page said so (once an hour per path). WooCommerce defines it on 'wp', before this.
         if (defined('DONOTCACHEPAGE') && DONOTCACHEPAGE) {
-            if (!headers_sent()) { header('X-AceRedisCache: BYPASS donotcachepage'); }
+            $this->send_cache_status('BYPASS', 'donotcachepage');
             $uri = (string) ($_SERVER['REQUEST_URI'] ?? '/');
             $host = (string) ($_SERVER['HTTP_HOST'] ?? '');
             try {
@@ -1193,18 +1400,19 @@ class AceRedisCache {
         // Respect no-cache warm window transient
         if (get_transient('aceredis_no_cache_window')) {
             if (defined('WP_DEBUG') && WP_DEBUG) {
-                error_log('AceRedisCache: skip start_full_page_cache due to no_cache_window');
+                Logger::trace('AceRedisCache: skip start_full_page_cache due to no_cache_window');
             }
+            $this->send_cache_status('BYPASS', 'warming');
             return;
         }
         // Allow explicit bypass for benchmarking: ?aceredis_nocache=1
         if (isset($_GET['aceredis_nocache']) && $_GET['aceredis_nocache'] == '1') {
-            if (!headers_sent()) { header('X-AceRedisCache: BYPASS param'); }
+            $this->send_cache_status('BYPASS', 'query_string');
             return; // don't start buffering or touch cache
         }
         // Previews and the Customizer show unsaved changes: never serve or store them.
         if (\is_preview() || \is_customize_preview() || isset($_GET['preview']) || isset($_GET['customize_changeset_uuid'])) {
-            if (!headers_sent()) { header('X-AceRedisCache: BYPASS preview'); }
+            $this->send_cache_status('BYPASS', 'preview');
             return;
         }
         $cache_key = $this->generate_page_cache_key();
@@ -1226,11 +1434,14 @@ class AceRedisCache {
             $direct_compressed = $this->try_serve_compressed_directly($cache_key);
         }
         if ($direct_compressed !== null) {
+            $not_modified = false;
             if (!headers_sent()) {
                 header('X-AceRedisCache: HIT-COMPRESSED');
                 $this->emit_browser_cache_headers('hit', $cache_key);
+                $not_modified = $this->maybe_send_not_modified($cache_key);
             }
             $this->maybe_trigger_swr_refresh($cache_key);
+            if ($not_modified) { exit; }
             echo $direct_compressed; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Replay the complete site-generated response; escaping corrupts HTML and compressed bytes.
             if (defined('ACEREDIS_EXIT_ON_HIT') ? ACEREDIS_EXIT_ON_HIT : true) { exit; }
             return;
@@ -1267,6 +1478,7 @@ class AceRedisCache {
             if ($li) {
                 $cached_content = $this->restore_logged_in_copy($cached_content);
             }
+            $not_modified = false;
             if (!headers_sent()) {
                 header('X-AceRedisCache: HIT');
                 // WordPress already sent no-cache headers for a signed-in visitor; keep them.
@@ -1274,6 +1486,11 @@ class AceRedisCache {
                 if ($this->dynamic_microcache_enabled) {
                     header('X-AceRedisCache-Dynamic-MicroHits: ' . $this->dynamic_microcache_hits);
                 }
+                if (!$li) $not_modified = $this->maybe_send_not_modified($cache_key);
+            }
+            if ($not_modified) {
+                $this->maybe_trigger_swr_refresh($cache_key);
+                exit;
             }
             // Re-apply compression for delivery if enabled and client accepts it
             $cached_content = $this->maybe_recompress_for_output($cached_content);
@@ -1448,7 +1665,19 @@ class AceRedisCache {
                 }
             }
             if (!headers_sent()) {
-                header('X-AceRedisCache: MISS');
+                // Why this response was not stored, if it was not (#54).
+                $miss_reason = '';
+                if ($skip_cache) {
+                    $miss_reason = $skip_cache_reason ?: 'host_mismatch';
+                } elseif ($is_first_pass) {
+                    $miss_reason = 'first_view';
+                } elseif ($has_local_dev_refs) {
+                    $miss_reason = 'local_dev_asset_reference';
+                } elseif ($store_block_reason !== null) {
+                    $miss_reason = $store_block_reason;
+                }
+                $redis_down = $this->redis_connection && $this->redis_connection->is_unavailable();
+                $this->send_cache_status($redis_down ? 'BYPASS' : 'MISS', $redis_down ? 'redis_unavailable' : $miss_reason);
                 if ($li && $store_block_reason !== null) header('X-AceRedisCache-Skip: ' . $store_block_reason);
                 if (!$li && $store_block_reason !== 'private_response' && $store_block_reason !== 'protected_post') $this->emit_browser_cache_headers('miss', $cache_key);
             }
@@ -1625,7 +1854,7 @@ class AceRedisCache {
             if (is_array($paths) && $paths) $this->invalidate_paths($paths);
             // Keep the bounded index until its TTL so a subsequent retry can purge again.
         } catch (\Throwable $error) {
-            if (defined('WP_DEBUG') && WP_DEBUG) error_log('Ace Redis Cache: protected post invalidation could not reach Redis.');
+            if (defined('WP_DEBUG') && WP_DEBUG) Logger::problem('Ace Redis Cache: protected post invalidation could not reach Redis.');
         }
     }
 
@@ -1694,8 +1923,24 @@ class AceRedisCache {
     private function rendered_main_is_substantive($html) {
         $min_bytes = (int) apply_filters('aceredis_min_main_text_bytes', 400, $html);
         $marker = (string) apply_filters('aceredis_main_content_marker', 'ace-shell__main', $html);
+        $floor = (int) apply_filters('aceredis_min_structured_text_bytes', 40, $html);
+        return self::main_is_substantive($html, $min_bytes, $marker, $floor);
+    }
+
+    /**
+     * The check behind rendered_main_is_substantive(), without the filters.
+     *
+     * @param string $html      Rendered response body.
+     * @param int    $min_bytes Visible text a main needs to count as populated on its own.
+     * @param string $marker    Class on the site's own main element, or ''.
+     * @param int    $floor     Visible text needed when the main also holds rendered content.
+     * @return bool
+     */
+    public static function main_is_substantive($html, $min_bytes = 400, $marker = 'ace-shell__main', $floor = 40) {
+        $html = (string) $html;
 
         // Locate the opening <main ...> tag that carries the marker class.
+        $marked = false;
         $open = false;
         $offset = 0;
         while (($candidate = stripos($html, '<main', $offset)) !== false) {
@@ -1705,6 +1950,7 @@ class AceRedisCache {
             }
             if ($marker === '' || stripos(substr($html, $candidate, $end - $candidate), $marker) !== false) {
                 $open = $end + 1;
+                $marked = $marker !== '';
                 break;
             }
             $offset = $end + 1;
@@ -1758,9 +2004,23 @@ class AceRedisCache {
         // shipped only its loading spinner and a JSON blob must still count as empty.
         $inner = preg_replace('#<(script|style|svg|template|noscript)\b[^>]*>.*?</\1>#is', ' ', $inner);
         $inner = preg_replace('#<!--.*?-->#s', ' ', (string) $inner);
-        $text = trim(preg_replace('/\s+/u', ' ', html_entity_decode(wp_strip_all_tags((string) $inner), ENT_QUOTES, 'UTF-8')));
+        $text = trim((string) preg_replace('/\s+/u', ' ', html_entity_decode(strip_tags((string) $inner), ENT_QUOTES, 'UTF-8'))); // phpcs:ignore WordPress.WP.AlternativeFunctions.strip_tags_strip_tags -- Scripts and styles were removed with their contents above; this only measures text length.
 
-        return strlen($text) >= $min_bytes;
+        if (strlen($text) >= $min_bytes) {
+            return true;
+        }
+        // A site whose shell carries the marker is held to the full figure: it knows what a
+        // populated main looks like there.
+        if ($marked) {
+            return false;
+        }
+        // Any other theme: a short page is still a real page when its main holds rendered
+        // content. A new site's home page on the default theme is one post title and a line
+        // of excerpt (about 120 bytes), and was refused every time (#55). What this guard
+        // exists to stop, a main that failed to render, has no heading, paragraph, list item
+        // or image in it: only wrappers, a spinner or nothing.
+        return strlen($text) >= $floor
+            && preg_match('#<(h[1-6]|article|p|li|figure|img|table|form)\b#i', (string) $inner) === 1;
     }
 
     /**
@@ -2058,7 +2318,7 @@ class AceRedisCache {
                     return $rendered;
                 } catch (\Throwable $t) {
                     if (defined('WP_DEBUG') && WP_DEBUG) {
-                        error_log('AceRedisCache dynamic always-render failed: ' . $t->getMessage());
+                        Logger::problem('AceRedisCache dynamic always-render failed: ' . $t->getMessage());
                     }
                     return '';
                 }
@@ -2444,6 +2704,9 @@ class AceRedisCache {
         if ($this->cache_manager && method_exists($this->cache_manager, 'get_raw_client')) {
             $redis = $this->cache_manager->get_raw_client();
         }
+        if (!$redis && $this->cache_manager) {
+            $this->cache_manager->note_missed_write();
+        }
         $paths = PagePathIndex::expand($redis, home_url(), $paths);
         $deleted = $this->delete_page_keys(array_merge($this->page_invalidation_keys($paths), $this->logged_in_invalidation_keys($paths)), $redis, 'path invalidation');
         $deleted += $this->invalidate_early_serve_paths($paths, $redis);
@@ -2531,7 +2794,7 @@ class AceRedisCache {
                 foreach ($keys as $k) { $this->cache_manager->delete($k); }
             }
         } catch (\Throwable $t) {
-            if (defined('WP_DEBUG') && WP_DEBUG) { error_log('AceRedisCache ' . $context . ' error: ' . $t->getMessage()); }
+            if (defined('WP_DEBUG') && WP_DEBUG) { Logger::problem('AceRedisCache ' . $context . ' error: ' . $t->getMessage()); }
         }
         return 0;
     }
@@ -2622,7 +2885,7 @@ class AceRedisCache {
         }
         $deleted = $this->invalidate_paths($paths);
         if (defined('WP_DEBUG') && WP_DEBUG) {
-            error_log("AceRedisCache invalidated page cache for post $post_id (deleted_keys=$deleted paths=" . count($paths) . ")");
+            Logger::trace("AceRedisCache invalidated page cache for post $post_id (deleted_keys=$deleted paths=" . count($paths) . ")");
         }
         if ($schedule_prime) {
             $prime_enabled = apply_filters('aceredis_enable_cache_priming', true, $post_id, $this->settings);
@@ -2655,11 +2918,11 @@ class AceRedisCache {
         try {
             $resp = wp_remote_get($permalink, $args);
             if (is_wp_error($resp) && defined('WP_DEBUG') && WP_DEBUG) {
-                error_log('AceRedisCache prime fetch failed: ' . $resp->get_error_message());
+                Logger::problem('AceRedisCache prime fetch failed: ' . $resp->get_error_message());
             }
         } catch (\Throwable $t) {
             if (defined('WP_DEBUG') && WP_DEBUG) {
-                error_log('AceRedisCache prime exception: ' . $t->getMessage());
+                Logger::problem('AceRedisCache prime exception: ' . $t->getMessage());
             }
         }
     }
@@ -2779,7 +3042,7 @@ class AceRedisCache {
                 $this->cache_manager->clear_all_cache(); // host-scoped page patterns
             }
             if (defined('WP_DEBUG') && WP_DEBUG) {
-                error_log('AceRedisCache: broad (site-scoped) cache purge after post update ID=' . $post_id);
+                Logger::trace('AceRedisCache: broad (site-scoped) cache purge after post update ID=' . $post_id);
             }
             return;
         }
@@ -2913,19 +3176,19 @@ class AceRedisCache {
             $this->enqueue_deferred_post($post_ID, ['page'=>true,'archives'=>true,'transients'=>true,'blocks_full'=>true]);
             $this->enqueue_sitemap_prime_for_post($post_ID, $post_after);
             if (defined('WP_DEBUG') && WP_DEBUG) {
-                error_log('Ace-Redis-Cache: deferred post update invalidation queued post_id=' . $post_ID . ' was_published=' . ($was_published?'1':'0') . ' is_published=' . ($is_published?'1':'0') . ' slug_changed=' . ($slug_changed?'1':'0'));
+                Logger::trace('Ace-Redis-Cache: deferred post update invalidation queued post_id=' . $post_ID . ' was_published=' . ($was_published?'1':'0') . ' is_published=' . ($is_published?'1':'0') . ' slug_changed=' . ($slug_changed?'1':'0'));
             }
             return;
         }
         if (defined('WP_DEBUG') && WP_DEBUG) {
-            error_log(sprintf('Ace-Redis-Cache: on_post_updated post_id=%d was_published=%s is_published=%s slug_changed=%s immediate=%s', $post_ID, $was_published?'yes':'no', $is_published?'yes':'no', $slug_changed?'yes':'no', $force_immediate?'yes':'no'));
+            Logger::trace(sprintf('Ace-Redis-Cache: on_post_updated post_id=%d was_published=%s is_published=%s slug_changed=%s immediate=%s', $post_ID, $was_published?'yes':'no', $is_published?'yes':'no', $slug_changed?'yes':'no', $force_immediate?'yes':'no'));
         }
         $deleted = $this->maybe_flush_post_transients($post_ID, $post_after->post_type);
         if ($deleted === 0 && !empty($this->settings['enable_transient_cache'])) {
             $allow_global = apply_filters('aceredis_transient_global_flush_on_post_change', true, $post_ID, $post_after, $post_before);
             if ($allow_global) {
                 if (defined('WP_DEBUG') && WP_DEBUG) {
-                    error_log('Ace-Redis-Cache: fallback global transient flush (no targeted matches) post_id=' . $post_ID);
+                    Logger::trace('Ace-Redis-Cache: fallback global transient flush (no targeted matches) post_id=' . $post_ID);
                 }
                 $this->flush_all_transients('fallback_post_update_any_change');
             }
@@ -2936,7 +3199,7 @@ class AceRedisCache {
         $warm_window = (int) apply_filters('aceredis_global_asset_warm_window', 30, $post_ID, $post_after, $post_before, $this->settings);
         if ($warm_window > 0) {
             $this->set_global_asset_warm_until($warm_window);
-            if (defined('WP_DEBUG') && WP_DEBUG) { error_log('Ace-Redis-Cache: global asset warm window +' . $warm_window . 's'); }
+            if (defined('WP_DEBUG') && WP_DEBUG) { Logger::trace('Ace-Redis-Cache: global asset warm window +' . $warm_window . 's'); }
         }
         $this->enqueue_sitemap_prime_for_post($post_ID, $post_after);
     }
@@ -2958,7 +3221,7 @@ class AceRedisCache {
             }
             
             if (defined('WP_DEBUG') && WP_DEBUG) {
-                error_log(sprintf('Ace-Redis-Cache: skipped transient scan for post_id=%d (admin optimization)', $post_id));
+                Logger::trace(sprintf('Ace-Redis-Cache: skipped transient scan for post_id=%d (admin optimization)', $post_id));
             }
             return 0;
         }
@@ -2967,7 +3230,7 @@ class AceRedisCache {
         $compiled_patterns = $this->compile_batched_transient_patterns($post_id);
         if (empty($compiled_patterns)) {
             if (defined('WP_DEBUG') && WP_DEBUG) {
-                error_log(sprintf('Ace-Redis-Cache: no transient patterns for post_id=%d', $post_id));
+                Logger::trace(sprintf('Ace-Redis-Cache: no transient patterns for post_id=%d', $post_id));
             }
             return 0;
         }
@@ -2999,19 +3262,19 @@ class AceRedisCache {
             }
         }
         if (defined('WP_DEBUG') && WP_DEBUG) {
-            error_log(sprintf('Ace-Redis-Cache: transient-batch-scan post_id=%d scans=%d keys_found=%d', $post_id, $scan_count, count($to_delete)));
+            Logger::trace(sprintf('Ace-Redis-Cache: transient-batch-scan post_id=%d scans=%d keys_found=%d', $post_id, $scan_count, count($to_delete)));
         }
         $to_delete = array_unique($to_delete);
         if (!empty($to_delete)) {
             $this->cache_manager->delete_keys_chunked($to_delete, 500);
             do_action('aceredis_post_transients_flushed', $post_id, $post_type, count($to_delete), $to_delete);
             if (defined('WP_DEBUG') && WP_DEBUG) {
-                error_log(sprintf('Ace-Redis-Cache: deleted %d transient keys for post_id=%d', count($to_delete), $post_id));
+                Logger::trace(sprintf('Ace-Redis-Cache: deleted %d transient keys for post_id=%d', count($to_delete), $post_id));
             }
             return count($to_delete);
         }
         if (defined('WP_DEBUG') && WP_DEBUG) {
-            error_log(sprintf('Ace-Redis-Cache: no targeted transient keys matched for post_id=%d', $post_id));
+            Logger::trace(sprintf('Ace-Redis-Cache: no targeted transient keys matched for post_id=%d', $post_id));
         }
         return 0;
     }
@@ -3025,7 +3288,7 @@ class AceRedisCache {
         // Performance check: avoid expensive operations in admin contexts unless forced
         if (!empty($this->settings['enable_admin_optimization']) && $this->is_admin_context() && !$this->should_force_transient_flush() && $reason !== 'manual') {
             if (defined('WP_DEBUG') && WP_DEBUG) {
-                error_log('Ace-Redis-Cache: skipped full transient flush (admin optimization, reason=' . $reason . ')');
+                Logger::trace('Ace-Redis-Cache: skipped full transient flush (admin optimization, reason=' . $reason . ')');
             }
             return 0;
         }
@@ -3046,7 +3309,7 @@ class AceRedisCache {
             $this->cache_manager->delete_keys_chunked($all, 1000);
             do_action('aceredis_all_transients_flushed', $reason, count($all));
             if (defined('WP_DEBUG') && WP_DEBUG) {
-                error_log('Ace-Redis-Cache: global transient flush reason=' . $reason . ' deleted=' . count($all));
+                Logger::trace('Ace-Redis-Cache: global transient flush reason=' . $reason . ' deleted=' . count($all));
             }
             return count($all);
         }
@@ -3063,7 +3326,7 @@ class AceRedisCache {
         $ttl = max(60, (int) apply_filters('aceredis_post_first_pass_marker_ttl', 600, $post_id, $this->settings));
         $this->cache_manager->set($this->get_post_first_pass_marker_key($post_id), (string) time(), $ttl);
         if (defined('WP_DEBUG') && WP_DEBUG) {
-            error_log('Ace-Redis-Cache: mark post first-pass skip id=' . $post_id);
+            Logger::trace('Ace-Redis-Cache: mark post first-pass skip id=' . $post_id);
         }
     }
 
@@ -3193,7 +3456,7 @@ class AceRedisCache {
         static $ran = false; if ($ran) return; $ran = true;
         $this->prime_critical_options_now();
         if (defined('WP_DEBUG') && WP_DEBUG) {
-            error_log('AceRedisCache: primed critical options');
+            Logger::trace('AceRedisCache: primed critical options');
         }
     }
 
@@ -3378,6 +3641,26 @@ class AceRedisCache {
      * stops at its URL count or time budget, and leftovers continue shortly after — so refresh
      * load is one sequential render however many pages went stale.
      */
+    /**
+     * An optional lock file shared by every site on a server, so background page warming on
+     * one site waits its turn behind the others. Nothing happens unless the file exists.
+     * Set it with define('ACEREDIS_BACKGROUND_LOCK', '/path/to/file') in wp-config.php ('' for
+     * none) or the aceredis_background_lock_file filter.
+     *
+     * @return string Path, or '' for no shared lock.
+     */
+    public static function background_lock_file() {
+        $file = '';
+        // aceredis-source-only:start
+        // Source builds keep the path the first host used, so nothing changes there.
+        $file = '/run/lock/acehost-background.lock';
+        // aceredis-source-only:end
+        if (defined('ACEREDIS_BACKGROUND_LOCK')) {
+            $file = (string) ACEREDIS_BACKGROUND_LOCK;
+        }
+        return (string) apply_filters('aceredis_background_lock_file', $file);
+    }
+
     public function run_sitemap_prime_batch() {
         $queue = $this->get_runtime_queue($this->sitemap_prime_queue_option, $this->sitemap_prime_queue_option);
         if (empty($queue)) return;
@@ -3385,8 +3668,14 @@ class AceRedisCache {
         // Share a host-wide warming budget when the operator has installed the
         // lock file. No waiting in PHP: visitors and live feeds get first use.
         $host_lock = null;
-        if (is_readable('/run/lock/acehost-background.lock') && !getenv('ACEHOST_BACKGROUND_LEASE')) {
-            $host_lock = fopen('/run/lock/acehost-background.lock', 'r'); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- flock needs a local file handle for the optional operator-installed host budget lock.
+        $host_lock_file = self::background_lock_file();
+        // A wrapper that already holds the lock says so in the environment.
+        $lock_held = (bool) getenv('ACEREDIS_BACKGROUND_LEASE');
+        // aceredis-source-only:start
+        $lock_held = $lock_held || getenv('ACEHOST_BACKGROUND_LEASE');
+        // aceredis-source-only:end
+        if ($host_lock_file !== '' && is_readable($host_lock_file) && !$lock_held) {
+            $host_lock = fopen($host_lock_file, 'r'); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- flock needs a local file handle for the optional operator-installed host budget lock.
             if (!$host_lock || !flock($host_lock, LOCK_EX | LOCK_NB)) {
                 $this->schedule_sitemap_prime_runner(120);
                 return;
@@ -3525,7 +3814,7 @@ class AceRedisCache {
                 \WpOrg\Requests\Requests::request_multiple($requests, $multi_options);
             } catch (\Throwable $t) {
                 if (defined('WP_DEBUG') && WP_DEBUG) {
-                    error_log('AceRedisCache sitemap prime exception (batch): ' . $t->getMessage());
+                    Logger::problem('AceRedisCache sitemap prime exception (batch): ' . $t->getMessage());
                 }
             }
             return;
@@ -3539,11 +3828,11 @@ class AceRedisCache {
             try {
                 $resp = wp_remote_get($fetch_url, $request_args);
                 if (is_wp_error($resp) && defined('WP_DEBUG') && WP_DEBUG) {
-                    error_log('AceRedisCache sitemap prime failed: ' . $url . ' error=' . $resp->get_error_message());
+                    Logger::problem('AceRedisCache sitemap prime failed: ' . $url . ' error=' . $resp->get_error_message());
                 }
             } catch (\Throwable $t) {
                 if (defined('WP_DEBUG') && WP_DEBUG) {
-                    error_log('AceRedisCache sitemap prime exception: ' . $url . ' error=' . $t->getMessage());
+                    Logger::problem('AceRedisCache sitemap prime exception: ' . $url . ' error=' . $t->getMessage());
                 }
             }
         }
@@ -4282,7 +4571,7 @@ class AceRedisCache {
         $urls = apply_filters('aceredis_woocommerce_warm_urls', $this->get_woocommerce_warm_urls(), $context, $this->settings);
         $this->enqueue_prime_urls((array) $urls);
         if (defined('WP_DEBUG') && WP_DEBUG) {
-            error_log('Ace-Redis-Cache: WooCommerce warm queued ' . count((array) $urls) . ' urls (context=' . $context . ')');
+            Logger::trace('Ace-Redis-Cache: WooCommerce warm queued ' . count((array) $urls) . ' urls (context=' . $context . ')');
         }
     }
 
@@ -4557,7 +4846,7 @@ class AceRedisCache {
             }
             $this->enqueue_prime_urls([$url]);
             if (defined('WP_DEBUG') && WP_DEBUG) {
-                error_log('Ace-Redis-Cache: SWR background refresh queued age=' . $age . 's url=' . $url);
+                Logger::trace('Ace-Redis-Cache: SWR background refresh queued age=' . $age . 's url=' . $url);
             }
         }
     }
@@ -4650,7 +4939,7 @@ class AceRedisCache {
             $ordered = array_values(array_unique(array_merge(array_intersect($edited_urls, $recache_urls), $recache_urls)));
             $queued = $this->recache_urls($ordered, $always, array_values(array_diff($recache_urls, $prime_urls)));
             if (defined('WP_DEBUG') && WP_DEBUG) {
-                error_log('Ace-Redis-Cache: recache on edit queued=' . $queued . ' sitewide=' . ($sitewide ? 1 : 0) . ' wiped=' . ($wiped ? 1 : 0));
+                Logger::trace('Ace-Redis-Cache: recache on edit queued=' . $queued . ' sitewide=' . ($sitewide ? 1 : 0) . ' wiped=' . ($wiped ? 1 : 0));
             }
         }
         $needs_block_full = false;
@@ -4660,7 +4949,7 @@ class AceRedisCache {
             if (!empty($keys)) {
                 $this->cache_manager->delete_keys_chunked($keys, 1000);
                 if (defined('WP_DEBUG') && WP_DEBUG) {
-                    error_log('Ace-Redis-Cache: deferred FULL block cache purge deleted=' . count($keys));
+                    Logger::trace('Ace-Redis-Cache: deferred FULL block cache purge deleted=' . count($keys));
                 }
             }
         }
@@ -4876,6 +5165,20 @@ class AceRedisCache {
         // Configuration and connection checks belong to the settings screen. Activation
         // must succeed without a running Redis server and makes no new connection.
 
+        // Reactivation: deactivating removed our drop-ins (#52), so put them back as the saved
+        // settings ask. What Redis holds from before may be out of date by now, so the first
+        // connection flushes this site's keys once (see OutageMarker).
+        if ($existing !== null && !empty($this->settings['enabled'])) {
+            try {
+                $this->maybe_manage_dropin();
+                $this->maybe_manage_advanced_dropin();
+                OutageMarker::note();
+            } catch (\Throwable $e) {
+                if (defined('WP_DEBUG') && WP_DEBUG) {
+                    Logger::problem('Ace-Redis-Cache drop-in management error: ' . $e->getMessage());
+                }
+            }
+        }
     }
     
     /**
@@ -4892,8 +5195,8 @@ class AceRedisCache {
             if ($this->redis_connection) {
                 $this->redis_connection->close_connection();
             }
-        } catch (Exception $e) {
-            // Log any errors during deactivation but don't fail
+        } catch (\Throwable $e) {
+            // Deactivation must not fail because Redis could not be reached.
         }
     }
     
@@ -4912,7 +5215,7 @@ class AceRedisCache {
         if (defined('WP_DEBUG') && WP_DEBUG) {
             $old_flag = is_array($old_value) ? ($old_value['enable_transient_cache'] ?? 'MISS') : 'NA';
             $new_flag = is_array($new_value) ? ($new_value['enable_transient_cache'] ?? 'MISS') : 'NA';
-            error_log('Ace-Redis-Cache: on_settings_updated old_transient=' . $old_flag . ' new_transient=' . $new_flag);
+            Logger::trace('Ace-Redis-Cache: on_settings_updated old_transient=' . $old_flag . ' new_transient=' . $new_flag);
         }
 
         // Proactively clear any cached copy (defensive; our drop-in now bypasses but keep for other caches).
@@ -4935,7 +5238,7 @@ class AceRedisCache {
             $this->maybe_manage_dropin();
         } catch (\Exception $e) {
             if (defined('WP_DEBUG') && WP_DEBUG) {
-                error_log('Ace-Redis-Cache drop-in management error: ' . $e->getMessage());
+                Logger::problem('Ace-Redis-Cache drop-in management error: ' . $e->getMessage());
             }
         }
 
@@ -4943,7 +5246,7 @@ class AceRedisCache {
             $this->maybe_manage_advanced_dropin();
         } catch (\Exception $e) {
             if (defined('WP_DEBUG') && WP_DEBUG) {
-                error_log('Ace-Redis-Cache advanced drop-in management error: ' . $e->getMessage());
+                Logger::problem('Ace-Redis-Cache advanced drop-in management error: ' . $e->getMessage());
             }
         }
 
@@ -4957,7 +5260,7 @@ class AceRedisCache {
             if ($this->maybe_manage_static_cache_htaccess()) { return true; }
         } catch (\Throwable $e) {
             if (defined('WP_DEBUG') && WP_DEBUG) {
-                error_log('Ace-Redis-Cache .htaccess management error: ' . $e->getMessage());
+                Logger::problem('Ace-Redis-Cache .htaccess management error: ' . $e->getMessage());
             }
         }
         $message = 'Settings were saved, but the Apache cache rules could not be updated. Your existing rules were left in place. Check file ownership and directory permissions, then save again.';
@@ -5150,7 +5453,7 @@ class AceRedisCache {
         if (defined('WP_DEBUG') && WP_DEBUG) {
             $old_flag = is_array($old_value) ? ($old_value['enable_transient_cache'] ?? 'MISS') : 'NA';
             $incoming_flag = is_array($new_value) ? ($new_value['enable_transient_cache'] ?? 'MISS') : 'NA';
-            error_log('Ace-Redis-Cache: pre_update_settings incoming_transient=' . $incoming_flag . ' old_transient=' . $old_flag);
+            Logger::trace('Ace-Redis-Cache: pre_update_settings incoming_transient=' . $incoming_flag . ' old_transient=' . $old_flag);
         }
         if (is_array($new_value)) {
             $this->debug_pre_update_transient_early = $new_value['enable_transient_cache'] ?? null;
@@ -5162,7 +5465,7 @@ class AceRedisCache {
             if (!array_key_exists('enable_transient_cache', $new_value) && !empty($old_value['enable_transient_cache'])) {
                 $new_value['enable_transient_cache'] = 1;
                 if (defined('WP_DEBUG') && WP_DEBUG) {
-                    error_log('Ace-Redis-Cache: pre_update_settings preserved missing transient=1');
+                    Logger::trace('Ace-Redis-Cache: pre_update_settings preserved missing transient=1');
                 }
             }
         }
@@ -5183,7 +5486,7 @@ class AceRedisCache {
         if (defined('WP_DEBUG') && WP_DEBUG) {
             $late_flag = is_array($new_value) ? ($new_value['enable_transient_cache'] ?? 'MISS') : 'NA';
             $old_flag = is_array($old_value) ? ($old_value['enable_transient_cache'] ?? 'MISS') : 'NA';
-            error_log('Ace-Redis-Cache: pre_update_settings_late transient=' . $late_flag . ' old=' . $old_flag . ' early=' . var_export($this->debug_pre_update_transient_early, true));
+            Logger::trace('Ace-Redis-Cache: pre_update_settings_late transient=' . $late_flag . ' old=' . $old_flag . ' early=' . var_export($this->debug_pre_update_transient_early, true));
         }
         // If early wanted 1 but late now 0, force it back to 1 and log backtrace
         if ($this->debug_pre_update_transient_early === 1 && is_array($new_value)) {
@@ -5197,7 +5500,7 @@ class AceRedisCache {
                         $f = ($frame['class'] ?? '') . ($frame['type'] ?? '') . ($frame['function'] ?? '');
                         if ($f) { $simple[] = $f; }
                     }
-                    error_log('Ace-Redis-Cache: transient flag overridden to 0 by another filter - restoring to 1. Backtrace: ' . implode(' <= ', $simple));
+                    Logger::problem('Ace-Redis-Cache: transient flag overridden to 0 by another filter - restoring to 1. Backtrace: ' . implode(' <= ', $simple));
                 }
                 $new_value['enable_transient_cache'] = 1;
             }
@@ -5224,9 +5527,9 @@ class AceRedisCache {
                     $f = ($frame['class'] ?? '') . ($frame['type'] ?? '') . ($frame['function'] ?? '');
                     if ($f && stripos($f, 'trace_option_read') === false) { $simple[] = $f; }
                 }
-                error_log('Ace-Redis-Cache: option read transient=0 (trace_option_read) stack=' . implode(' <= ', $simple));
+                Logger::trace('Ace-Redis-Cache: option read transient=0 (trace_option_read) stack=' . implode(' <= ', $simple));
             } else {
-                error_log('Ace-Redis-Cache: option read transient=' . $flag . ' (trace_option_read)');
+                Logger::trace('Ace-Redis-Cache: option read transient=' . $flag . ' (trace_option_read)');
             }
         }
         return $value;
@@ -5685,7 +5988,7 @@ class AceRedisCache {
             $wp_object_cache->prime_set('alloptions', wp_load_alloptions(), 'options');
             
             if (defined('WP_DEBUG') && WP_DEBUG) {
-                error_log('Ace-Redis-Cache: Primed critical options after permalink/rewrite change');
+                Logger::trace('Ace-Redis-Cache: Primed critical options after permalink/rewrite change');
             }
         }
     }
@@ -5714,7 +6017,7 @@ class AceRedisCache {
                 // If post exists but is not published, prevent redirect
                 if ($post && $post->post_status !== 'publish') {
                     if (defined('WP_DEBUG') && WP_DEBUG) {
-                        error_log("Ace-Redis-Cache: Blocked canonical redirect to draft/private post ID {$post_id}");
+                        Logger::problem("Ace-Redis-Cache: Blocked canonical redirect to draft/private post ID {$post_id}");
                     }
                     return false;
                 }
@@ -5738,7 +6041,7 @@ class AceRedisCache {
                     $post = get_post($post_id);
                     if ($post && $post->post_status !== 'publish') {
                         if (defined('WP_DEBUG') && WP_DEBUG) {
-                            error_log("Ace-Redis-Cache: Blocked canonical redirect from old slug to non-published post ID {$post_id}");
+                            Logger::problem("Ace-Redis-Cache: Blocked canonical redirect from old slug to non-published post ID {$post_id}");
                         }
                         return false;
                     }
@@ -5768,7 +6071,7 @@ class AceRedisCache {
         // Store reference for potential future invalidation
         // This could be used to maintain a mapping of transients for targeted deletion
         if (defined('WP_DEBUG') && WP_DEBUG) {
-            error_log("Ace-Redis-Cache: Tracked transient set - key: {$key}, group: {$group}");
+            Logger::trace("Ace-Redis-Cache: Tracked transient set - key: {$key}, group: {$group}");
         }
         
         // Potential enhancement: maintain a registry of active transients
@@ -5790,7 +6093,7 @@ class AceRedisCache {
         }
 
         if (defined('WP_DEBUG') && WP_DEBUG) {
-            error_log("Ace-Redis-Cache: Tracked transient delete - key: {$key}, group: {$group}");
+            Logger::trace("Ace-Redis-Cache: Tracked transient delete - key: {$key}, group: {$group}");
         }
         
         // Potential enhancement: remove from registry
@@ -5886,7 +6189,7 @@ class AceRedisCache {
         }
         
         if ($deleted > 0 && defined('WP_DEBUG') && WP_DEBUG) {
-            error_log(sprintf('Ace-Redis-Cache: lightweight cleanup deleted %d critical transients for post_id=%d', $deleted, $post_id));
+            Logger::trace(sprintf('Ace-Redis-Cache: lightweight cleanup deleted %d critical transients for post_id=%d', $deleted, $post_id));
         }
         
         return $deleted;

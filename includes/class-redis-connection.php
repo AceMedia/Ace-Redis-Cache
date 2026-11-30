@@ -25,6 +25,14 @@ class RedisConnection {
     private $persistent_id = 'aceredis_cache';
     private $circuit_breaker_key = 'aceredis_circuit_breaker';
     private $circuit_breaker_window = 60; // Seconds to keep circuit open
+    /** @var bool The last attempt to reach Redis from this object failed. */
+    private $unavailable = false;
+    /** @var float When a connection attempt from this object last failed (0 = it has not). */
+    private $connect_failed_at = 0.0;
+    /** @var callable|null Flushes this site's cached pages after an outage (see OutageMarker). */
+    private static $page_recovery = null;
+    /** @var array Results of probe() for this request, by connection details. */
+    private static $probe_results = [];
     
     /**
      * Constructor
@@ -55,6 +63,14 @@ class RedisConnection {
         // Without the PHP Redis extension there is nothing to connect with. Answer "no connection",
         // the same as an unreachable server, so every caller falls back to an uncached request.
         if (!class_exists('\\Redis', false)) {
+            $this->unavailable = true;
+            return null;
+        }
+
+        // One failed attempt is enough for a request: do not pay the connect timeout again for
+        // every cache call, and never hand back the half-built client from the failed attempt.
+        // A long-running process (WP-CLI, a cron loop) tries again after a few seconds.
+        if ($this->connect_failed_at > 0 && !$force_reconnect && (microtime(true) - $this->connect_failed_at) < 5) {
             return null;
         }
 
@@ -66,6 +82,7 @@ class RedisConnection {
         // Check if circuit breaker should be bypassed
         if (!$bypass_circuit_breaker && !$this->should_bypass_circuit_breaker()) {
             if ($this->is_circuit_breaker_open()) {
+                $this->unavailable = true;
                 return null;
             }
         }
@@ -117,7 +134,7 @@ class RedisConnection {
                 
                 if (!call_user_func_array([$this->redis, $connect_method], $connect_params)) {
                     $this->record_redis_issue();
-                    return null;
+                    return $this->connect_failed();
                 }
 
                 // Enforce a read timeout explicitly — the positional connect() arg is not
@@ -150,6 +167,8 @@ class RedisConnection {
                 if (!empty($this->settings['password'])) {
                     if (!$this->redis->auth($this->settings['password'])) {
                         $this->record_redis_issue();
+                        $this->redis = null;
+                        $this->unavailable = true;
                         return null;
                     }
                 }
@@ -166,7 +185,7 @@ class RedisConnection {
                 // Test the connection
                 if (!$this->redis->ping()) {
                     $this->record_redis_issue();
-                    return null;
+                    return $this->connect_failed();
                 }
 
                 // Tag this connection for easier attribution in CLIENT LIST
@@ -179,15 +198,185 @@ class RedisConnection {
                 
             } catch (\Exception $e) {
                 $this->record_redis_issue();
-                return null;
+                return $this->connect_failed();
             }
 
             // Populate the page-cache global so other RedisConnection instances skip reconnect this request.
             // Deliberately a different global from the object cache's $aceredis_shared_connection.
             $aceredis_page_connection = $this->redis;
+            $this->unavailable = false;
+            $this->connect_failed_at = 0.0;
+            $this->recover_after_outage();
         }
         
         return $this->redis;
+    }
+
+    /** A connection attempt failed: drop the client and remember it for this request. */
+    private function connect_failed() {
+        $this->redis = null;
+        $this->unavailable = true;
+        $this->connect_failed_at = microtime(true);
+        return null;
+    }
+
+    /** @return bool Whether the last attempt to reach Redis from this object failed. */
+    public function is_unavailable() {
+        return $this->unavailable;
+    }
+
+    /**
+     * Register what flushes this site's cached pages once Redis is back after a missed
+     * invalidation (CacheManager does, with its site-scoped flush).
+     *
+     * @param callable $flush Returns false when the flush could not be done.
+     */
+    public static function set_page_recovery(callable $flush) {
+        self::$page_recovery = $flush;
+    }
+
+    /**
+     * First connection after a delete or flush could not reach Redis: clear this site's cached
+     * pages once, so a page that should have been invalidated during the outage is not served.
+     */
+    private function recover_after_outage() {
+        static $running = false;
+        if ($running || !class_exists(__NAMESPACE__ . '\\OutageMarker')) {
+            return;
+        }
+        // The object cache marker belongs to our drop-in, which flushes its own namespace when
+        // it reconnects. Without that drop-in there is no object cache of ours to flush.
+        if (OutageMarker::pending('object')) {
+            $ours = function_exists('wp_using_ext_object_cache') && wp_using_ext_object_cache()
+                && isset($GLOBALS['wp_object_cache']) && method_exists($GLOBALS['wp_object_cache'], 'purge_stale_generations');
+            if (!$ours) {
+                OutageMarker::recover('object', '__return_true');
+            }
+        }
+        if (self::$page_recovery !== null && OutageMarker::pending('page')) {
+            $running = true;
+            OutageMarker::recover('page', self::$page_recovery);
+            $running = false;
+        }
+    }
+
+    /**
+     * Try a connection with the given details and say plainly what failed. Used before the
+     * cache is switched on or its connection details change; never touches the shared
+     * connection, the circuit breaker or the issue counters.
+     *
+     * @param array $settings host, port, password, enable_tls.
+     * @return array{ok:bool,reason:string,message:string}
+     */
+    public static function probe(array $settings) {
+        $host = (string) ($settings['host'] ?? '127.0.0.1');
+        $port = (int) ($settings['port'] ?? 6379);
+        $password = (string) ($settings['password'] ?? '');
+        $tls = !empty($settings['enable_tls']);
+        $memo = md5($host . '|' . $port . '|' . $password . '|' . ($tls ? 1 : 0));
+        if (isset(self::$probe_results[$memo])) {
+            return self::$probe_results[$memo];
+        }
+        $where = $host . ':' . $port;
+        $fail = function ($reason, $message) use ($memo) {
+            return self::$probe_results[$memo] = ['ok' => false, 'reason' => $reason, 'message' => $message];
+        };
+        if (!class_exists('\\Redis', false)) {
+            return $fail('extension_missing', 'The PHP Redis extension (phpredis) is not installed on this server, so the cache cannot be switched on. Ask your host to enable php-redis, then save again.');
+        }
+        if ($host === '' || $port <= 0) {
+            return $fail('invalid_address', 'Enter the Redis host and port before switching the cache on.');
+        }
+        $redis = null;
+        try {
+            $redis = new \Redis();
+            $timeout = defined('ACEREDIS_TIMEOUT') ? max(1.0, (float) ACEREDIS_TIMEOUT) : 2.0;
+            $params = [$host, $port, $timeout, null, 0, $timeout];
+            if ($tls) {
+                $params[] = ['stream' => ['verify_peer' => false, 'verify_peer_name' => false]];
+            }
+            $connected = false;
+            $error = '';
+            try {
+                $connected = (bool) @call_user_func_array([$redis, 'connect'], $params);
+            } catch (\Throwable $e) {
+                $error = $e->getMessage();
+            }
+            if (!$connected) {
+                if (stripos($error, 'timed out') !== false || stripos($error, 'timeout') !== false) {
+                    return $fail('timeout', sprintf('The connection to Redis at %s timed out. Check the address and that this server is allowed to reach it.', $where));
+                }
+                return $fail('connection_refused', sprintf('Nothing answered at %s (%s). Check that Redis is running and the host and port are right.', $where, $error !== '' ? $error : 'connection refused'));
+            }
+            if ($password !== '') {
+                $authed = false;
+                try {
+                    $authed = (bool) $redis->auth($password);
+                } catch (\Throwable $e) {
+                    $authed = false;
+                }
+                if (!$authed) {
+                    return $fail('authentication', sprintf('Redis at %s did not accept the password.', $where));
+                }
+            }
+            try {
+                $pong = $redis->ping();
+            } catch (\Throwable $e) {
+                $message = $e->getMessage();
+                if (stripos($message, 'NOAUTH') !== false || stripos($message, 'WRONGPASS') !== false || stripos($message, 'NOPERM') !== false) {
+                    return $fail('authentication', sprintf('Redis at %s needs a password, or did not accept the one given.', $where));
+                }
+                if (stripos($message, 'timed out') !== false || stripos($message, 'read error') !== false) {
+                    return $fail('timeout', sprintf('Redis at %s accepted the connection but did not answer in time.%s', $where, $tls ? '' : ' If the server expects TLS, switch TLS on.'));
+                }
+                return $fail('no_answer', sprintf('Redis at %s did not answer a test command (%s).', $where, $message));
+            }
+            if (!$pong) {
+                return $fail('no_answer', sprintf('Redis at %s did not answer a test command.', $where));
+            }
+        } catch (\Throwable $e) {
+            return $fail('connection_refused', sprintf('Could not connect to Redis at %s (%s).', $where, $e->getMessage()));
+        } finally {
+            if ($redis) {
+                try { $redis->close(); } catch (\Throwable $e) {}
+            }
+        }
+        return self::$probe_results[$memo] = ['ok' => true, 'reason' => '', 'message' => ''];
+    }
+
+    /**
+     * Should a settings save be refused because Redis does not answer? Tested when the cache
+     * is being switched on, or is on and the host, port, password or TLS setting changes.
+     * define('ACEREDIS_SKIP_CONNECTION_TEST', true) skips it, for hosts where wp-admin cannot
+     * reach Redis but the front end workers can.
+     *
+     * @param mixed $old Settings as stored.
+     * @param mixed $new Settings about to be stored.
+     * @return array|null Null to let the save through, else the failed probe() result.
+     */
+    public static function save_blocked_by($old, $new) {
+        if (defined('ACEREDIS_SKIP_CONNECTION_TEST') && ACEREDIS_SKIP_CONNECTION_TEST) {
+            return null;
+        }
+        // The off switch promises that no Redis connection is opened, the test included.
+        if (defined('ACEREDIS_DISABLED') && ACEREDIS_DISABLED) {
+            return null;
+        }
+        if (!is_array($new) || empty($new['enabled'])) {
+            return null;
+        }
+        $old = is_array($old) ? $old : [];
+        $changed = empty($old['enabled']);
+        foreach (['host' => '127.0.0.1', 'port' => 6379, 'password' => '', 'enable_tls' => 0] as $field => $default) {
+            if ((string) ($old[$field] ?? $default) !== (string) ($new[$field] ?? $default)) {
+                $changed = true;
+            }
+        }
+        if (!$changed) {
+            return null;
+        }
+        $result = self::probe($new);
+        return $result['ok'] ? null : $result;
     }
     
     /**

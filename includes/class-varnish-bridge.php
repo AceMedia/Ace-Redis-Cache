@@ -179,7 +179,7 @@ class VarnishBridge {
         fclose($sock); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Varnish PURGE uses a raw regex request-target which the WordPress URL transport would normalise.
         $ok = (bool) preg_match('#^HTTP/\S+ 200#', $status);
         if (!$ok && defined('WP_DEBUG') && WP_DEBUG) {
-            error_log('AceRedisCache Varnish ban failed for ' . $host . ' ' . $regex . ': ' . trim($status));
+            Logger::problem('AceRedisCache Varnish ban failed for ' . $host . ' ' . $regex . ': ' . trim($status));
         }
         return $ok;
     }

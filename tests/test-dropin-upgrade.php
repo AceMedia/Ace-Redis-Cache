@@ -1,5 +1,5 @@
 <?php
-/** Version-only migration with William-shaped legacy settings; no live WordPress. */
+/** Version-only migration with Legacy settings; no live WordPress. */
 define('ABSPATH', __DIR__ . '/');
 define('ACEREDIS_CACHE_VERSION', '0.8.16');
 $dir = sys_get_temp_dir() . '/arc-upgrade-' . bin2hex(random_bytes(8));
@@ -34,7 +34,7 @@ try {
     if ($GLOBALS['arc_upgrade_options']['aceredis_cache_settings'] !== $before) throw new RuntimeException('Settings changed');
     if (get_option('aceredis_dropin_version') !== ACEREDIS_CACHE_VERSION) throw new RuntimeException('Migration not recorded');
     $plugin->upgrade_managed_dropins();
-    echo "PASS William-shaped legacy flags preserved; installed object cache refreshed; absent page cache not installed; permission and repeat checks pass\n";
+    echo "PASS Legacy flags preserved; installed object cache refreshed; absent page cache not installed; permission and repeat checks pass\n";
 } finally {
     unlink($target); rmdir($dir);
 }

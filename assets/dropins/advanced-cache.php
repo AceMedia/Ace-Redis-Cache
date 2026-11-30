@@ -10,6 +10,11 @@ if (!defined('ABSPATH')) {
     return;
 }
 
+// Emergency off switch: define('ACEREDIS_DISABLED', true) in wp-config.php.
+if (defined('ACEREDIS_DISABLED') && ACEREDIS_DISABLED) {
+    return;
+}
+
 // aceredis-source-only:start
 // Sites set these in wp-config.php under the names used before 0.10.0.
 foreach (array('ACE_FORCE_TRANSIENT_FLUSH', 'ACE_OC_ADMIN_CACHE_SUSPENDED', 'ACE_OC_ADMIN_READ', 'ACE_OC_BYPASS', 'ACE_OC_FLUSHDB_ON_SAVE', 'ACE_OC_FLUSH_ON_POST_CHANGE', 'ACE_OC_MAX_TTL', 'ACE_OC_MEMBER_READ', 'ACE_OC_NO_PUBLIC_AJAX', 'ACE_OC_PROF', 'ACE_OC_RUNTIME_ONLY', 'ACE_OC_SHARED_TRANSIENTS', 'ACE_OC_SLOW_LOG', 'ACE_OC_SLOW_LOG_MS', 'ACE_OC_WC_READ', 'ACE_RC_BLOCK_CACHE', 'ACE_RC_EXIT_ON_HIT', 'ACE_RC_VARNISH', 'ACE_RC_VARNISH_HOST', 'ACE_REDIS_DB', 'ACE_REDIS_EARLY_REFRESH_ADDR', 'ACE_REDIS_EARLY_SERVE', 'ACE_REDIS_EARLY_STALE', 'ACE_REDIS_EARLY_STALE_BLOCKS', 'ACE_REDIS_HOST', 'ACE_REDIS_MAX_RETRIES', 'ACE_REDIS_OP_TIMEOUT', 'ACE_REDIS_PAGE_DB', 'ACE_REDIS_PAGE_HOST', 'ACE_REDIS_PAGE_PASSWORD', 'ACE_REDIS_PAGE_PORT', 'ACE_REDIS_PASSWORD', 'ACE_REDIS_PORT', 'ACE_REDIS_READ_TIMEOUT', 'ACE_REDIS_SOCKET', 'ACE_REDIS_TIMEOUT', 'ACE_REDIS_USE_TLS', 'ACE_REDIS_VERIFY_TLS') as $aceredis_old) {
@@ -48,6 +53,15 @@ if (preg_match('#/(wp-login\.php|wp-admin(?:/|$)|xmlrpc\.php|wp-cron\.php)#i', $
     return;
 }
 
+// From here on the request is a front-end page. When it is handed to WordPress uncached, say
+// why in the response header (same wording as the plugin, which may replace it with its own
+// answer for the page it then renders).
+$aceredis_bypass = function ($reason) {
+    if (!headers_sent()) {
+        header('X-AceRedisCache: BYPASS; reason=' . $reason);
+    }
+};
+
 // Primers and refreshers must reach WordPress so it re-renders and re-stores the page.
 if (!empty($_SERVER['HTTP_X_ACEREDIS_PRIME']) || !empty($_SERVER['HTTP_X_ACEREDIS_SITEMAP_PRIME']) || !empty($_SERVER['HTTP_X_ACEREDIS_REFRESH'])) {
     return;
@@ -69,27 +83,36 @@ if (!empty($_SERVER['HTTP_X_ACEREDIS_DYN'])) {
 // literal WP auth-cookie prefixes instead; they are stable across WP versions.
 if (!empty($_COOKIE)) {
     foreach (array_keys($_COOKIE) as $cookie_name) {
-        if (preg_match('/^(wordpress_logged_in_|wordpress_sec_|wordpressuser_|wp-postpass_|comment_author_)/', (string) $cookie_name)) {
+        if (preg_match('/^(wordpress_logged_in_|wordpress_sec_|wordpressuser_)/', (string) $cookie_name)) {
+            $aceredis_bypass('logged_in');
+            return;
+        }
+        if (preg_match('/^(wp-postpass_|comment_author_)/', (string) $cookie_name)) {
+            $aceredis_bypass('cookie');
             return;
         }
     }
 }
 
 if (isset($_COOKIE['woocommerce_cart_hash']) && $_COOKIE['woocommerce_cart_hash'] !== '') {
+    $aceredis_bypass('cookie');
     return;
 }
 
 if (isset($_COOKIE['woocommerce_items_in_cart']) && $_COOKIE['woocommerce_items_in_cart'] !== '') {
+    $aceredis_bypass('cookie');
     return;
 }
 
 foreach (array_keys($_COOKIE) as $cookie_name) {
     if (strpos((string) $cookie_name, 'wp_woocommerce_session_') === 0) {
+        $aceredis_bypass('cookie');
         return;
     }
 }
 
 if (isset($_GET['wc-ajax']) || isset($_GET['add-to-cart']) || isset($_GET['remove_item']) || isset($_GET['undo_item'])) {
+    $aceredis_bypass('query_string');
     return;
 }
 
@@ -98,10 +121,12 @@ if (
     isset($_GET['password-reset']) ||
     isset($_GET['key'])
 ) {
+    $aceredis_bypass('query_string');
     return;
 }
 
 if ($request_uri !== '' && preg_match('#[?&](wc-ajax|add-to-cart|remove_item|undo_item|password-reset|key)=#i', $request_uri)) {
+    $aceredis_bypass('query_string');
     return;
 }
 
@@ -123,6 +148,7 @@ if ($rest_route !== '' || ($request_path !== '' && preg_match('#^/wp-json(/|$)#i
     return;
 }
 if ($request_path !== '' && preg_match('#(^|/)(basket|cart|checkout|my-account|register|lost-password|customer-logout|order-pay|order-received|view-order|edit-account|add-payment-method|payment-methods|set-default-payment-method|delete-payment-method)(/|$)#i', $request_path)) {
+    $aceredis_bypass('excluded_path');
     return;
 }
 
@@ -173,6 +199,15 @@ if (defined('ACEREDIS_PAGE_HOST') && ACEREDIS_PAGE_HOST !== '') {
 }
 
 if (!class_exists('Redis')) {
+    $aceredis_bypass('redis_unavailable');
+    return;
+}
+
+// An invalidation could not reach Redis during an outage (see OutageMarker in the plugin), so
+// a stored page may be out of date. Serve nothing from here until WordPress has cleared this
+// site's pages, which the first request that reaches it does.
+if (@file_exists((defined('WP_CONTENT_DIR') ? WP_CONTENT_DIR : ABSPATH . 'wp-content') . '/.aceredis-outage-page')) {
+    $aceredis_bypass('outage_recovery');
     return;
 }
 
@@ -201,6 +236,7 @@ try {
     }
     if (!$connected) {
         $emit('MISS no-connection');
+        $aceredis_bypass('redis_unavailable');
         return;
     }
 
@@ -234,6 +270,7 @@ try {
         foreach (explode("\n", $bypass_paths) as $bp) {
             if ($bp !== '' && ($req_path === $bp || strpos($req_path . '/', rtrim($bp, '/') . '/') === 0)) {
                 $emit('BYPASS path');
+                $aceredis_bypass('excluded_path');
                 return;
             }
         }
@@ -249,6 +286,7 @@ try {
         foreach (explode("\n", $crawler_paths) as $bp) {
             if ($bp !== '' && ($req_path === $bp || strpos($req_path . '/', rtrim($bp, '/') . '/') === 0)) {
                 $emit('BYPASS crawler');
+                $aceredis_bypass('crawler');
                 return;
             }
         }
@@ -277,6 +315,7 @@ try {
     $fresh = $redis->get('ace:1:fresh:' . $core_key);
     $epoch = $redis->get($token_ns . 'epoch');
     $now   = time();
+    $stored_at = 0;
     if (is_string($fresh) && strpos($fresh, ':') !== false) {
         list($stored_at, $fresh_until) = array_map('intval', explode(':', $fresh, 2));
         if ($now > $fresh_until || ($epoch !== false && $stored_at < (int) $epoch)) {
@@ -510,23 +549,70 @@ try {
         } catch (Throwable $e) {}
     }
 
+    // Conditional requests: a browser or crawler that already holds this stored copy gets 304
+    // Not Modified and no body. The validator names the copy by when it was stored (the plugin
+    // builds the same ETag). Not for pages with live blocks filled in above, whose body differs
+    // between requests. Define ACEREDIS_CONDITIONAL false to switch it off.
+    $etag = '';
+    $not_modified = false;
+    if ($stored_at > 0 && $filled === '' && !(defined('ACEREDIS_CONDITIONAL') && !ACEREDIS_CONDITIONAL)) {
+        $etag = 'W/"arc-' . $stored_at . '-' . substr(md5($core_key), 0, 12) . '"';
+        $if_none_match = isset($_SERVER['HTTP_IF_NONE_MATCH']) && is_string($_SERVER['HTTP_IF_NONE_MATCH']) ? trim($_SERVER['HTTP_IF_NONE_MATCH']) : '';
+        $if_modified_since = isset($_SERVER['HTTP_IF_MODIFIED_SINCE']) && is_string($_SERVER['HTTP_IF_MODIFIED_SINCE']) ? trim($_SERVER['HTTP_IF_MODIFIED_SINCE']) : '';
+        if ($if_none_match !== '') {
+            // If-None-Match decides when present (RFC 9110).
+            if ($if_none_match === '*') {
+                $not_modified = true;
+            } else {
+                foreach (explode(',', $if_none_match) as $aceredis_tag) {
+                    if (preg_replace('#^W/#', '', trim($aceredis_tag)) === substr($etag, 2)) {
+                        $not_modified = true;
+                        break;
+                    }
+                }
+            }
+        } elseif ($if_modified_since !== '') {
+            $aceredis_since = strtotime($if_modified_since);
+            $not_modified = $aceredis_since !== false && $aceredis_since >= $stored_at;
+        }
+    }
+
     if (!headers_sent()) {
-        header('Content-Type: text/html; charset=UTF-8');
+        if ($not_modified) {
+            http_response_code(304);
+        } else {
+            header('Content-Type: text/html; charset=UTF-8');
+        }
         if ($encoding !== '') {
-            header('Content-Encoding: ' . $encoding);
+            if (!$not_modified) {
+                header('Content-Encoding: ' . $encoding);
+            }
             header('Vary: Accept-Encoding');
         }
         header('X-Ace-Early: ' . ($stale !== '' ? 'HIT ' . $stale : 'HIT') . $filled);
         header('X-AceRedisCache: HIT (advcache' . ($stale !== '' ? ', stale' : '') . ')');
+        if ($etag !== '') {
+            header('ETag: ' . $etag);
+        }
         if (is_string($browser_cache) && preg_match('/^(\d+):(\d+)$/', $browser_cache, $ages) === 1) {
             header('Cache-Control: public, max-age=' . $ages[1] . ', s-maxage=' . $ages[2]);
             header('Expires: ' . gmdate('D, d M Y H:i:s', $now + (int) $ages[1]) . ' GMT');
             header('Vary: Cookie', false);
+            // Last-Modified only beside explicit cache headers: on its own it lets a browser
+            // guess a freshness lifetime and reuse a page without asking.
+            if ($etag !== '') {
+                header('Last-Modified: ' . gmdate('D, d M Y H:i:s', $stored_at) . ' GMT');
+            }
         }
         if (function_exists('header_remove')) {
             header_remove('Content-Length');
         }
-        header('Content-Length: ' . strlen($body));
+        if (!$not_modified) {
+            header('Content-Length: ' . strlen($body));
+        }
+    }
+    if ($not_modified) {
+        exit;
     }
     echo $body; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Replay the complete site-generated HTML or compressed response; escaping corrupts the page.
 

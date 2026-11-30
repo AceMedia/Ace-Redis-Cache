@@ -4,7 +4,7 @@ Tags: cache, redis, performance, object cache, page cache
 Requires at least: 5.0
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 0.10.3
+Stable tag: 0.10.4
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -34,7 +34,73 @@ Clearing a URL with meaningful query parameters removes that exact normalised qu
 
 The registry is scoped to the configured site and path, with up to 256 live variants per path. Expired members make room for new entries. If the registry is full or Redis cannot record a URL, that response is served live. No global Redis scan or database flush is needed. Related archive refreshes also invalidate recorded query variants; identifying additional related archives remains the site's existing hook/filter behaviour.
 
+= What happens if the PHP Redis extension or the Redis server is missing? =
+
+Nothing breaks. Without the extension, or with no server answering, every request is served uncached. The cache cannot be switched on until a connection test passes: saving the settings with the cache enabled, or with a new host, port, password or TLS setting, tries the connection first, and if it fails your previous settings stay and the message says what failed (extension missing, connection refused, authentication or timeout). The Test Connection button is unchanged. On a host where wp-admin cannot reach Redis but the front end can, add `define('ACEREDIS_SKIP_CONNECTION_TEST', true);` to wp-config.php.
+
+= How do I switch everything off in an emergency? =
+
+Add `define('ACEREDIS_DISABLED', true);` to wp-config.php. The plugin then opens no Redis connection and registers no caching hooks, object-cache.php hands over to WordPress's own in-memory cache, and advanced-cache.php returns at once. The settings screen still loads and says the off switch is set. Remove the line to switch back on.
+
+= What happens to the drop-ins when I deactivate or delete the plugin? =
+
+Deactivating removes object-cache.php and advanced-cache.php from wp-content, but only the copies that carry this plugin's signature: a drop-in that belongs to another plugin or to your host is never touched. On a multisite network they are removed when the plugin is deactivated for the network. Activating again puts them back as your saved settings ask. Deleting the plugin removes them too if they are still there. The plugin never writes the `WP_CACHE` line to wp-config.php, so if you added it yourself, take it out yourself.
+
+= Why was a page not cached? =
+
+The `X-AceRedisCache` response header says. A page served from the cache is `HIT`. Anything else carries one short reason, for example `BYPASS; reason=logged_in` or `MISS; reason=empty_main`. To leave the reason out, return false from the `aceredis_expose_bypass_reason` filter.
+
+`BYPASS` means the cache was not used for this request:
+
+* `logged_in`: a signed-in visitor (unless the signed-in page cache covers their group).
+* `cookie`: a basket, session, comment author or protected post cookie.
+* `query_string`: a query parameter that changes the response (basket actions, password reset, `?aceredis_nocache=1`).
+* `excluded_path`: basket, checkout and account pages, sitemaps and any path a site excludes.
+* `method`: not a GET request.
+* `crawler`: a search crawler on a route the site renders differently for crawlers.
+* `preview`: a preview or the Customizer.
+* `private_response`: the response is marked private, no-store or no-cache.
+* `donotcachepage`: a plugin set `DONOTCACHEPAGE` for this page.
+* `warming`: the short pause after a post is saved.
+* `redis_unavailable`: Redis, or the PHP Redis extension, could not be reached.
+* `outage_recovery`: an invalidation was missed while Redis was down, so the stored pages are being cleared first.
+
+`MISS` with a reason means the page was rendered but not stored:
+
+* `first_view`: with the transient cache off, a page is stored on its second view.
+* `empty_main`: the main content did not render.
+* `empty_body`: the response had no body.
+* `is_404`, `status_not_200`, `is_search`, `is_feed`: not a normal page.
+* `protected_post`: a password protected or unpublished post.
+* `host_mismatch`, `ip_host`: the request came in on an address that is not the site's own.
+* `local_dev_asset_reference`: the page links to assets on a local development address.
+
+A site's own `aceredis_page_store_block_reason` filter can add reasons of its own.
+
+= Does a cached page answer conditional requests? =
+
+Yes. Each page cache hit carries an `ETag` naming the stored copy. A request that sends it back in `If-None-Match` (or a matching `If-Modified-Since`) gets `304 Not Modified` with no body, from the drop-in and from WordPress alike, with the cache status header still present. `Last-Modified` is sent only when Browser Cache Headers is on. Signed-in copies and pages with live blocks always send the full page. `define('ACEREDIS_CONDITIONAL', false);` or the `aceredis_conditional_requests` filter switches it off.
+
+= What happens if Redis goes down while I am editing? =
+
+A delete or flush that cannot reach Redis leaves a small marker file in wp-content. The first request that reconnects flushes this site's own keys once (object cache and cached pages, never another site's or the whole server), then removes the marker, so the old entries cannot come back.
+
+= My debug.log is full of Ace Redis Cache lines. =
+
+From 0.10.4 the plugin's internal trace lines are only written when wp-config.php has `define('ACEREDIS_DEBUG_TRACE', true);` as well as `WP_DEBUG`. Real problems (a connection that failed, a value that could not be read) are still logged under `WP_DEBUG`.
+
 == Changelog ==
+
+= 0.10.4 =
+* The cache can only be switched on once Redis answers. Saving with the cache enabled, or with a new host, port, password or TLS setting, tests the connection first; if it fails the previous settings stay and the message says what failed. `ACEREDIS_SKIP_CONNECTION_TEST` skips the test.
+* New emergency off switch: `define('ACEREDIS_DISABLED', true);` in wp-config.php makes the plugin and both drop-ins stand aside for every request.
+* If a delete or flush cannot reach Redis, the first request that reconnects flushes this site's keys once, so nothing stale comes back after an outage.
+* Deactivating removes the plugin's own object-cache.php and advanced-cache.php (never another plugin's), activating puts them back, and deleting leaves no file behind.
+* Page cache hits answer `If-None-Match` and `If-Modified-Since` with `304 Not Modified`, from the drop-in and from WordPress.
+* The `X-AceRedisCache` header now says why a page was not cached, for example `BYPASS; reason=logged_in`. The reasons are listed in the FAQ; the `aceredis_expose_bypass_reason` filter leaves them out.
+* A new site on the default theme now gets its home page cached. A short main area that holds real content (a heading, a paragraph, a list) counts as a rendered page; an empty one is still refused.
+* Internal trace lines stay out of debug.log unless `ACEREDIS_DEBUG_TRACE` is set.
+* The shared background lock file used when warming pages is now set with `ACEREDIS_BACKGROUND_LOCK` or the `aceredis_background_lock_file` filter.
 
 = 0.10.3 =
 * Fixed a fatal error on servers without the PHP Redis extension (`Class "Redis" not found`). With the extension missing the plugin now behaves as it does when no Redis server answers: every request is served uncached.
@@ -87,7 +153,7 @@ The registry is scoped to the configured site and path, with up to 256 live vari
 * A page served before WordPress boots now sends the same browser cache headers as a WordPress hit (Cache-Control, Expires, Vary: Cookie) when the site has them switched on.
 
 = 0.9.2 =
-* With minification on, a page is stored once, as its minified copy. The original was also written beside it as a fallback that the read path only reached when the minified key was missing, and both expired together, so it was never served: it doubled every minifying site's page cache (half of Sheffield Events' cache, 590 MB, on a full 3 GB Redis). An older original left from before the upgrade is removed when the page is next cached.
+* With minification on, a page is stored once, as its minified copy. The original was also written beside it as a fallback that the read path only reached when the minified key was missing, and both expired together, so it was never served: it doubled every minifying site's page cache (half of one site's cache, 590 MB, on a full 3 GB Redis). An older original left from before the upgrade is removed when the page is next cached.
 
 = 0.9.1 =
 * Saving a post no longer flushes the whole object cache. The drop-in invalidates that post's own keys and the posts query stamp, and the broad page purge clears page and block caches only. Importers that save posts in a loop were moving the generation a dozen times a minute, dropping every transient each time and filling a shared Redis with dead generations. Sites that need the old flush can set ACEREDIS_OC_FLUSH_ON_POST_CHANGE or the aceredis_oc_flush_on_post_change filter; it is then held to one flush a minute per process, plus one at shutdown.

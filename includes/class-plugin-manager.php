@@ -46,7 +46,7 @@ class Plugin_Manager {
             if (!self::is_active($plugin_file)) {
                 $result = activate_plugin($plugin_file, '', is_multisite());
                 if (is_wp_error($result)) {
-                    error_log('AceRedisCache PluginManager: Failed to activate ' . $plugin_file . ' - ' . $result->get_error_message());
+                    Logger::problem('AceRedisCache PluginManager: Failed to activate ' . $plugin_file . ' - ' . $result->get_error_message());
                 }
             }
         }

@@ -2,6 +2,7 @@
 // Standalone fault injection: never connects to Redis or changes a running service.
 define('ABSPATH', __DIR__ . '/');
 function add_action(...$args) {}
+require dirname(__DIR__) . '/includes/class-logger.php';
 require dirname(__DIR__) . '/includes/class-cache-manager.php';
 $check=static function($ok,$message){if(!$ok)throw new RuntimeException($message);echo "PASS $message\n";};
 $connect=static function($client){return new class($client){

@@ -138,7 +138,7 @@ class Minification {
         } catch (\Exception $e) {
             // If minification fails, return original content
             if (defined('WP_DEBUG') && WP_DEBUG) {
-                error_log('Ace Redis Cache Minification Error: ' . $e->getMessage());
+                Logger::problem('Ace Redis Cache Minification Error: ' . $e->getMessage());
             }
             return $html;
         }

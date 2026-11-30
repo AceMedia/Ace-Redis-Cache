@@ -75,15 +75,15 @@ $reset_query = function () use ($query) {
 // --- fixtures -----------------------------------------------------------------
 
 $shell = function ($main_inner) {
-    return '<!doctype html><html><head><title>Sheffield Events</title></head><body>'
-        . '<header class="ace-shell__header">Sheffield Events</header>'
+    return '<!doctype html><html><head><title>City Events</title></head><body>'
+        . '<header class="ace-shell__header">City Events</header>'
         . '<main class="ace-shell__main" id="main">' . $main_inner . '</main>'
         . '<footer class="ace-shell__footer">' . str_repeat('Footer navigation link. ', 40) . '</footer>'
         . '</body></html>';
 };
 
 $populated = $shell('<article><h1>Tramlines Fringe 2026</h1><p>'
-    . str_repeat('Sheffield has a fringe programme running the length of the weekend, across venues in Kelham Island and the city centre. ', 8)
+    . str_repeat('The city has a fringe programme running the length of the weekend, across venues in Kelham Island and the city centre. ', 8)
     . '</p></article>');
 
 $empty_main = $shell('<div class="ace-shell__loading" aria-busy="true"></div>'
@@ -105,6 +105,11 @@ $check('empty-main 200 is not stored', $call('page_cache_store_block_reason', [$
 
 $reset_query();
 $check('page with no main element at all is not stored', $call('page_cache_store_block_reason', [$no_main, 200]), 'empty_main');
+
+// A new site on the default block theme: one post title and a line of excerpt in an unmarked
+// <main>. Short, but a real page, and it was refused as empty_main until 0.10.4.
+$reset_query();
+$check('default theme home page is stored', $call('page_cache_store_block_reason', [file_get_contents(__DIR__ . '/fixtures/default-theme-home.html'), 200]), null);
 
 $reset_query();
 $check('500 is not stored', $call('page_cache_store_block_reason', [$populated, 500]), 'status_not_200');

@@ -147,9 +147,9 @@ $mobile-breakpoint: 768px;
             padding: 0;
             margin: 0;
             background: white;
-            border-radius: 8px; // Inspired by GlossPress rounded corners
+            border-radius: 8px;
             overflow: hidden;
-            box-shadow: 0 2px 4px rgba(0, 0, 0, 0.08); // Enhanced shadow like GlossPress
+            box-shadow: 0 2px 4px rgba(0, 0, 0, 0.08);
             
             @media (max-width: $mobile-breakpoint) {
                 display: flex;
@@ -168,7 +168,7 @@ $mobile-breakpoint: 768px;
             border-bottom: 1px solid $border-color;
             color: $text-color;
             text-decoration: none;
-            padding: 18px 20px; // Increased padding like GlossPress
+            padding: 18px 20px;
             margin: 0;
             border-radius: 0;
             transition: all 0.2s ease;
@@ -177,7 +177,7 @@ $mobile-breakpoint: 768px;
             font-weight: 500;
             position: relative;
             
-            // Add subtle icon styling inspired by GlossPress
+            // Subtle icon styling
             &::before {
                 content: '';
                 position: absolute;
@@ -239,7 +239,7 @@ $mobile-breakpoint: 768px;
                     box-shadow: 0 0 0 2px rgba(white, 0.3);
                 }
                 
-                // Modern arrow indicator inspired by GlossPress
+                // Modern arrow indicator
                 &::after {
                     content: '';
                     position: absolute;
@@ -270,12 +270,12 @@ $mobile-breakpoint: 768px;
         }
     }
     
-    // Cache action buttons panel - Enhanced GlossPress style
+    // Cache action buttons panel
     .cache-actions-panel {
         @include card-style;
         margin-top: 20px;
         padding: 20px;
-        border-radius: 8px; // GlossPress rounded corners
+        border-radius: 8px;
         background: var(--wp-admin-surface); // Flat surface color
         border: 1px solid rgba($primary-color, 0.1); // Subtle colored border
         
@@ -286,7 +286,7 @@ $mobile-breakpoint: 768px;
         
         h4 {
             margin: 0 0 15px 0;
-            color: $primary-color; // Use primary color like GlossPress
+            color: $primary-color;
             font-size: 15px;
             font-weight: 600;
             text-transform: uppercase;
@@ -294,7 +294,7 @@ $mobile-breakpoint: 768px;
             display: flex;
             align-items: center;
             
-            // Add icon before text like GlossPress
+            // Add icon before text
             &::before {
                 content: '⚡';
                 margin-right: 8px;
@@ -330,13 +330,13 @@ $mobile-breakpoint: 768px;
             .cache-action-btn {
                 width: 100%;
                 justify-content: flex-start;
-                padding: 14px 18px; // More padding like GlossPress
+                padding: 14px 18px;
                 font-size: 13px;
                 font-weight: 500;
                 text-align: left;
                 display: flex;
                 align-items: center;
-                border-radius: 6px; // GlossPress rounded buttons
+                border-radius: 6px;
                 transition: all 0.2s ease;
                 position: relative;
                 overflow: hidden;
@@ -1254,7 +1254,7 @@ body.admin-color-midnight {
     display: none !important;
 }
 
-// Keyframe animations inspired by GlossPress
+// Keyframe animations
 @keyframes pulse {
     0%, 100% {
         opacity: 1;
@@ -1449,7 +1449,7 @@ body.admin-color-midnight {
     }
 }
 
-// Enhanced toggle switch styling inspired by GlossPress
+// Enhanced toggle switch styling
 .ace-switch {
     position: relative;
     display: inline-block;
@@ -1472,7 +1472,7 @@ body.admin-color-midnight {
         background-color: #ddd;
         transition: 0.3s cubic-bezier(0.4, 0, 0.2, 1); // Smoother transition
         border-radius: 28px;
-        box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.1); // Inner shadow like GlossPress
+        box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.1);
         
         &::before {
             position: absolute;
@@ -1522,7 +1522,7 @@ body.admin-color-midnight {
     .notice {
         display: block;
         margin: 10px 0;
-        padding: 15px 18px; // More padding like GlossPress
+        padding: 15px 18px;
         border-radius: 6px; // Rounded corners
         font-weight: 500;
         position: relative;
@@ -1582,7 +1582,7 @@ body.admin-color-midnight {
         position: relative;
         overflow: hidden;
         
-        // Hover effect inspired by GlossPress
+        // Hover effect
         &:hover {
             transform: translateY(-3px);
             box-shadow: 0 8px 25px rgba(0, 0, 0, 0.1);

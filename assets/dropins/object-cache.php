@@ -10,6 +10,10 @@
 
 if (!defined('ABSPATH')) { exit; }
 
+// Emergency off switch: define('ACEREDIS_DISABLED', true) in wp-config.php. Returning before
+// anything is declared makes WordPress load its own in-memory object cache, as with no drop-in.
+if (defined('ACEREDIS_DISABLED') && ACEREDIS_DISABLED) { return; }
+
 // aceredis-source-only:start
 // Sites set these in wp-config.php under the names used before 0.10.0.
 foreach (array('ACE_FORCE_TRANSIENT_FLUSH', 'ACE_OC_ADMIN_CACHE_SUSPENDED', 'ACE_OC_ADMIN_READ', 'ACE_OC_BYPASS', 'ACE_OC_FLUSHDB_ON_SAVE', 'ACE_OC_FLUSH_ON_POST_CHANGE', 'ACE_OC_MAX_TTL', 'ACE_OC_MEMBER_READ', 'ACE_OC_NO_PUBLIC_AJAX', 'ACE_OC_PROF', 'ACE_OC_RUNTIME_ONLY', 'ACE_OC_SHARED_TRANSIENTS', 'ACE_OC_SLOW_LOG', 'ACE_OC_SLOW_LOG_MS', 'ACE_OC_WC_READ', 'ACE_RC_BLOCK_CACHE', 'ACE_RC_EXIT_ON_HIT', 'ACE_RC_VARNISH', 'ACE_RC_VARNISH_HOST', 'ACE_REDIS_DB', 'ACE_REDIS_EARLY_REFRESH_ADDR', 'ACE_REDIS_EARLY_SERVE', 'ACE_REDIS_EARLY_STALE', 'ACE_REDIS_EARLY_STALE_BLOCKS', 'ACE_REDIS_HOST', 'ACE_REDIS_MAX_RETRIES', 'ACE_REDIS_OP_TIMEOUT', 'ACE_REDIS_PAGE_DB', 'ACE_REDIS_PAGE_HOST', 'ACE_REDIS_PAGE_PASSWORD', 'ACE_REDIS_PAGE_PORT', 'ACE_REDIS_PASSWORD', 'ACE_REDIS_PORT', 'ACE_REDIS_READ_TIMEOUT', 'ACE_REDIS_SOCKET', 'ACE_REDIS_TIMEOUT', 'ACE_REDIS_USE_TLS', 'ACE_REDIS_VERIFY_TLS') as $aceredis_old) {
@@ -195,7 +199,7 @@ if (!class_exists('WP_Object_Cache')) {
         // DEFAULT_TTL at most when the caller gave none). A purge UNLINKs stale generations
         // a couple of minutes after each flush (and daily as a backstop): left to the TTL, a
         // site that flushes a few times an hour keeps a day of dead generations in Redis,
-        // which on the shared AceHost instance was over 90% of its memory. If the generation key cannot be read, the drop-in uses the
+        // which on one shared Redis instance was over 90% of its memory. If the generation key cannot be read, the drop-in uses the
         // legacy key format and the SCAN-and-UNLINK flush, as before.
         protected $use_generations = true;
         protected $generation = null;      // int once loaded, false when unavailable
@@ -268,6 +272,7 @@ if (!class_exists('WP_Object_Cache')) {
         protected $request_context = [];
         protected $runtime_only_mode = false;
         protected $invalidate_connect_failed = false; // see invalidate_persistent()
+        protected $outage_noted = false; // see note_missed_write()
         protected $wc_read_mode = false; // cart/checkout: read shared groups from Redis, never persist
         protected $member_read_mode = false; // signed-in front end: read shared groups from Redis, never persist
         protected $admin_read_mode = false;  // wp-admin screens: the same read-only mode, when the setting is on
@@ -652,7 +657,7 @@ if (!class_exists('WP_Object_Cache')) {
          * wrote the row directly and then fired save_post. Page and block caches are the
          * plugin's job (its own save_post handlers, per post path).
          *
-         * This used to flush the whole object cache. Importers save posts in loops (TalkFuse's
+         * This used to flush the whole object cache. Importers save posts in loops (one site's
          * feed ingest updates every story it touches), so that meant a dozen flushes a minute,
          * every transient and count cache thrown away each time, and a day of dead generations
          * filling the shared Redis. A site whose own caches really do depend on the flush can
@@ -913,9 +918,54 @@ if (!class_exists('WP_Object_Cache')) {
 
                 $this->connected = true;
                 $aceredis_shared_connection = $this->redis;
+                $this->recover_after_outage();
             } catch (\Throwable $e) {
                 $this->connect_error = $e->getMessage();
                 $this->bypass = true; $this->redis = null;
+            }
+        }
+
+        /** Marker files in wp-content: a delete or flush could not reach Redis (see note_missed_write()). */
+        protected static function outage_flag($layer) {
+            return (defined('WP_CONTENT_DIR') ? WP_CONTENT_DIR : ABSPATH . 'wp-content') . '/.aceredis-outage-' . $layer;
+        }
+
+        /**
+         * A delete, flush or invalidation could not reach Redis, so the entry it was meant to
+         * remove is still there and would be served again once Redis is back. Leave a marker
+         * for each cache layer; the first request that reconnects flushes this site's keys once
+         * (recover_after_outage() here, OutageMarker in the plugin for cached pages). A file,
+         * not an option: the options table is itself read through this cache.
+         */
+        protected function note_missed_write() {
+            if ($this->outage_noted) { return; }
+            $this->outage_noted = true;
+            foreach (['object', 'page'] as $layer) {
+                $flag = self::outage_flag($layer);
+                if (!@file_exists($flag)) { @touch($flag); } // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_touch -- Runs before the filesystem API exists; an empty marker file.
+            }
+        }
+
+        /**
+         * First connection after a missed write: flush this site's object cache namespace once
+         * (one INCR of its generation, never the whole server), then remove the marker. The
+         * rename lets only one request do it; a failed flush puts the marker back.
+         */
+        protected function recover_after_outage() {
+            $flag = self::outage_flag('object');
+            if (!@file_exists($flag)) { return; }
+            $claim = $flag . '.' . getmypid();
+            if (!@rename($flag, $claim)) { return; } // phpcs:ignore WordPress.WP.AlternativeFunctions.rename_rename -- Atomic claim of our own marker file.
+            $ok = false;
+            try {
+                $ok = $this->bump_generation();
+                if (!$ok) { $this->scan_and_unlink($this->namespace . '*'); $ok = true; }
+            } catch (\Throwable $e) { $ok = false; }
+            if ($ok) {
+                @unlink($claim); // phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Our own marker file.
+                $this->stat_inc('outage_recoveries');
+            } else {
+                @rename($claim, $flag); // phpcs:ignore WordPress.WP.AlternativeFunctions.rename_rename -- Put our marker back for the next request.
             }
         }
 
@@ -1161,10 +1211,11 @@ if (!class_exists('WP_Object_Cache')) {
                 $this->stat_inc('runtime_only_fills_kept');
                 return;
             }
-            if (!extension_loaded('redis') || $this->invalidate_connect_failed) return;
+            if (!extension_loaded('redis')) return;
+            if ($this->invalidate_connect_failed) { $this->note_missed_write(); return; }
             if ($this->redis === null) {
                 try { $this->init_redis(); } catch (\Throwable $e) {}
-                if ($this->redis === null) { $this->invalidate_connect_failed = true; return; }
+                if ($this->redis === null) { $this->invalidate_connect_failed = true; $this->note_missed_write(); return; }
             }
             try {
                 $this->redis->del($this->k($key, $group));
@@ -1180,7 +1231,7 @@ if (!class_exists('WP_Object_Cache')) {
                     }
                 }
                 $this->stat_inc('runtime_only_invalidations');
-            } catch (\Throwable $e) {}
+            } catch (\Throwable $e) { $this->note_missed_write(); }
         }
 
         protected function use_runtime_only_mode() {
@@ -1702,7 +1753,10 @@ if (!class_exists('WP_Object_Cache')) {
             if ($this->is_bypass_group($group) || !$this->is_persistent_group($group)) {
                 return true;
             }
-            if (!$this->can_persist_to_redis($group, $key)) return true;
+            if (!$this->can_persist_to_redis($group, $key)) {
+                if ($this->connect_error !== null) { $this->note_missed_write(); }
+                return true;
+            }
             $k = $this->k($key, $group);
             try {
                 $deleted = (bool)$this->redis->del($k);
@@ -1713,6 +1767,7 @@ if (!class_exists('WP_Object_Cache')) {
             } catch (\Throwable $e) {
                 $this->bypass = true;
                 $this->stat_inc('persist_delete_errors');
+                $this->note_missed_write();
                 return true;
             }
         }
@@ -1735,6 +1790,7 @@ if (!class_exists('WP_Object_Cache')) {
         public function flush($force = false) {
             $this->reset_runtime();
             $respect_bypass = !$this->suspend_persistent_writes;
+            if ($this->redis === null && $this->connect_error !== null) { $this->note_missed_write(); }
             if ((!$force && $this->bypass && $respect_bypass) || $this->redis === null) return true;
 
             // Generation flush (#27): one INCR; old keys expire by TTL or the daily purge.
@@ -1745,7 +1801,7 @@ if (!class_exists('WP_Object_Cache')) {
             // Fallback (generation unreadable): SCAN the namespace, UNLINK in pipelined batches.
             try {
                 $this->scan_and_unlink($this->namespace . '*');
-            } catch (\Throwable $e) { if (!$force) $this->bypass = true; }
+            } catch (\Throwable $e) { if (!$force) $this->bypass = true; $this->note_missed_write(); }
             return true;
         }
 
@@ -1838,6 +1894,7 @@ if (!class_exists('WP_Object_Cache')) {
             unset($this->runtime[$group]);
             if ($lock !== null) { $this->runtime['transient']['doing_cron'] = $lock; }
             
+            if ($this->redis === null && $this->connect_error !== null) { $this->note_missed_write(); }
             if (($this->bypass && !$this->suspend_persistent_writes) || $this->redis === null) return true;
             
             // Clear from Redis - scan for both global and blog-scoped keys
@@ -1852,7 +1909,7 @@ if (!class_exists('WP_Object_Cache')) {
                 foreach ($patterns as $pattern) {
                     $this->scan_and_unlink($pattern);
                 }
-            } catch (\Throwable $e) { $this->bypass = true; }
+            } catch (\Throwable $e) { $this->bypass = true; $this->note_missed_write(); }
             
             return true;
         }
@@ -2056,6 +2113,10 @@ if (!class_exists('WP_Object_Cache')) {
     }
 }
 
+// Declared inside a block on purpose: functions at the top level of a file exist as soon as it
+// is compiled, even when the file returns early. The off switch above must leave none of them
+// behind, or WordPress would take this for a working object cache.
+if (!function_exists('wp_cache_init')) {
 function wp_cache_init() {
     global $wp_object_cache, $aceredis_shared_connection;
     $wp_object_cache = new WP_Object_Cache();
@@ -2132,3 +2193,4 @@ function wp_cache_reset_runtime_stats() {
 
     return false;
 }
+} // end if (!function_exists('wp_cache_init'))

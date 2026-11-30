@@ -280,7 +280,7 @@ class Diagnostics {
         }
         
         // Check PHP Redis extension
-        if (!class_exists('Redis')) {
+        if (!class_exists('Redis') && !\AceMedia\RedisCache\Backend::is_apcu()) {
             $health['issues'][] = 'PHP Redis extension is not installed';
             $health['overall'] = 'critical';
         }

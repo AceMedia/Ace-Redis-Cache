@@ -727,6 +727,20 @@ import { initCloudflarePanel } from './components/cloudflare-panel.js';
                 this.clearAllCache();
             });
 
+            // Sidebar quick actions open the tab that shows the result, then press
+            // the real button there, so each action keeps one code path.
+            $('.ace-rc-quick-action').on('click', (e) => {
+                e.preventDefault();
+                const $quick = $(e.currentTarget);
+                const $target = $('#' + $quick.data('target'));
+                if (!$target.length) {
+                    return;
+                }
+                $('.ace-redis-sidebar .nav-tab[href="#' + $quick.data('tab') + '"]').trigger('click');
+                $target.trigger('click');
+                $target.trigger('focus');
+            });
+
             this.loadCachePurgeStatus(true);
         }
 

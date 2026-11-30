@@ -428,6 +428,7 @@ class AceRedisCache {
      */
     private function setup_hooks() {
         SiteHealth::boot();
+        Backend::boot();
         // Cache operations as WordPress abilities (6.9 and later; does nothing before that).
         Abilities::boot();
         if ($this->switched_off) {
@@ -435,6 +436,8 @@ class AceRedisCache {
             add_action('admin_notices', [$this, 'show_switched_off_notice']);
             add_action('network_admin_notices', [$this, 'show_switched_off_notice']);
             add_action('admin_notices', [$this, 'show_dropin_error_notice']);
+            // No warming while switched off.
+            CacheWarmer::unschedule();
             if (is_admin() && $this->admin_interface) {
                 $this->admin_interface->setup_hooks();
             }
@@ -446,6 +449,8 @@ class AceRedisCache {
         // Optional Cloudflare purge: does nothing unless switched on with a token and a zone.
         CloudflarePurge::configure((array) $this->settings);
         CloudflarePurge::boot();
+        // Optional cache warmer (#5): off unless warm_enabled is set; keeps its cron in step.
+        CacheWarmer::boot((array) $this->settings);
         // OPcache: drop changed files after an update, and the background warm. Both check the
         // OPcache helpers setting themselves.
         add_action('upgrader_process_complete', [OpcacheHelper::class, 'on_upgrader_complete'], 10, 2);
@@ -3584,8 +3589,17 @@ class AceRedisCache {
         return $this->site_scoped_key($this->page_epoch_key);
     }
 
+    /**
+     * Runtime queues (pages to prime, deferred invalidations) live in the cache store, except on
+     * the APCu back end: WP-CLI and system cron cannot reach the web server's APCu, so there
+     * they use options, which every process shares.
+     */
+    private function runtime_queue_in_cache() {
+        return $this->cache_manager && !Backend::is_apcu((array) $this->settings);
+    }
+
     private function get_runtime_queue($key, $fallback_option) {
-        if ($this->cache_manager) {
+        if ($this->runtime_queue_in_cache()) {
             $queue = $this->cache_manager->get($this->site_scoped_key($key));
             return is_array($queue) ? $queue : [];
         }
@@ -3595,7 +3609,7 @@ class AceRedisCache {
     }
 
     private function set_runtime_queue($key, $fallback_option, array $queue, $ttl) {
-        if ($this->cache_manager) {
+        if ($this->runtime_queue_in_cache()) {
             $this->cache_manager->set($this->site_scoped_key($key), $queue, max(60, (int) $ttl));
             return;
         }
@@ -3604,7 +3618,7 @@ class AceRedisCache {
     }
 
     private function delete_runtime_queue($key, $fallback_option) {
-        if ($this->cache_manager) {
+        if ($this->runtime_queue_in_cache()) {
             $this->cache_manager->delete($this->site_scoped_key($key));
             return;
         }
@@ -4429,6 +4443,70 @@ class AceRedisCache {
     }
 
     /**
+     * Which of these URLs have no stored desktop page in Redis (the cache warmer's check, #5).
+     * The key is rebuilt the way advanced-cache.php builds it, and each candidate key is asked
+     * about on its own (one key per command).
+     *
+     * @param string[] $urls Absolute URLs on this site.
+     * @return string[]|null The missing URLs, in order; null when the page cache or Redis is unavailable.
+     */
+    public function missing_page_urls(array $urls) {
+        if (empty($this->settings['enable_page_cache']) || !$this->cache_manager) {
+            return null;
+        }
+        try {
+            $redis = $this->cache_manager->get_redis_connection()->get_connection();
+        } catch (\Throwable $t) {
+            $redis = null;
+        }
+        if (!$redis) {
+            return null;
+        }
+        $missing = [];
+        foreach (array_values(array_unique(array_filter(array_map('strval', $urls)))) as $url) {
+            if ($this->local_purge_path($url) === null) {
+                continue;
+            }
+            $core = $this->page_core_key_for_url($url);
+            if ($core === '') {
+                continue;
+            }
+            $stored = false;
+            foreach (['page_cache_min:' . $core, 'page_cache:' . $core, $core] as $key) {
+                try {
+                    if ((int) $redis->rawCommand('EXISTS', $key) > 0) {
+                        $stored = true;
+                        break;
+                    }
+                } catch (\Throwable $t) {
+                    return null;
+                }
+            }
+            if (!$stored) {
+                $missing[] = $url;
+            }
+        }
+        return $missing;
+    }
+
+    /**
+     * Queue URLs for the refresher behind any urgent work, at its usual pace (the cache
+     * warmer's fetch path, #5).
+     *
+     * @return int URLs queued.
+     */
+    public function queue_warm_urls(array $urls) {
+        $urls = array_values(array_unique(array_filter(array_map('strval', $urls), static function ($url) {
+            return (bool) preg_match('#^https?://#i', $url);
+        })));
+        if (!$urls || empty($this->settings['enable_page_cache'])) {
+            return 0;
+        }
+        $this->enqueue_prime_urls($urls, false);
+        return count($urls);
+    }
+
+    /**
      * Recache pages in place: each cached copy (desktop and mobile) is marked stale, so both
      * cache layers keep serving it and queue a refresh if it is still stale on the next visit,
      * and a refresh is queued now at the front of the refresher's queue. The refresh re-renders
@@ -4493,6 +4571,20 @@ class AceRedisCache {
             array_push($probe, 'page_cache_min:' . $entry[3], 'page_cache:' . $entry[3], $entry[3]);
         }
         $ttls = $this->pipelined_ttls($redis, $probe);
+        if ($redis instanceof ApcuStore && $redis->is_relay()) {
+            // WP-CLI or system cron on the APCu back end cannot see which copies the web server
+            // holds, nor mark them stale there, and its site version may be one ahead of the web
+            // server's (WP-CLI keeps the object cache in its own memory). Drop every stored copy
+            // of each path, whatever its version or device: one pattern per path, applied by the
+            // web workers on their next request. Then queue the refresh as if each copy existed.
+            foreach ($urls as $url) {
+                $path = $this->local_purge_path($url);
+                if ($path !== null) {
+                    $redis->del(ApcuStore::PATTERN_KEY . '*page_cache:' . addcslashes($path, '*?[]\\') . ':*');
+                }
+            }
+            $ttls = array_fill(0, count($probe), 1);
+        }
         foreach ($entries as $i => $entry) {
             list($url, $device, $queued, $core) = $entry;
             if ($ttls === null) {
@@ -5292,6 +5384,7 @@ class AceRedisCache {
      * Handle plugin deactivation
      */
     public function on_deactivation() {
+        CacheWarmer::unschedule();
         try {
             // Clear all cache on deactivation (only if cache manager exists)
             if ($this->cache_manager) {
@@ -5332,6 +5425,8 @@ class AceRedisCache {
 
         // Reinitialize components with new settings.
         $this->init_components();
+        // Schedule or remove the warmer's cron to match the saved settings.
+        CacheWarmer::sync((array) $this->settings);
 
         // Clear the cache when settings that shape cached output change. A save that only
         // touches block_cache_* settings leaves the page cache alone (a full clear on a busy

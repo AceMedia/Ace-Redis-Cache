@@ -125,6 +125,11 @@ class CacheManager {
      */
     public function flush_site_pages_after_outage() {
         if (!$this->redis_connection->get_connection()) {
+            // A Redis Cluster with a primary down counts as down: the pages on the other
+            // primaries could not be cleared either, so clear them once every primary is back.
+            if (ClusterAdapter::seeds((array) $this->settings)) {
+                OutageMarker::note();
+            }
             return false;
         }
         // The marker is one file for the whole install, so on a network every site's pages go,
@@ -295,14 +300,23 @@ class CacheManager {
             $iterator = null;
             
             // Use SCAN for better performance with large datasets; merge the pages once at the end.
-            while (($scan_keys = $redis->scan($iterator, $pattern, 1000)) !== false) {
-                if (!empty($scan_keys)) {
-                    $pages[] = $scan_keys;
+            try {
+                while (($scan_keys = $redis->scan($iterator, $pattern, 1000)) !== false) {
+                    if (!empty($scan_keys)) {
+                        $pages[] = $scan_keys;
+                    }
+
+                    if ($iterator === 0) {
+                        break;
+                    }
                 }
-                
-                if ($iterator === 0) {
-                    break;
+            } catch (\Throwable $t) {
+                // A Redis Cluster walk that could not reach every primary: whatever this scan was
+                // for (a flush, mostly) missed keys, so flush this site again once all are back.
+                if ($redis instanceof ClusterAdapter) {
+                    OutageMarker::note();
                 }
+                throw $t;
             }
             
             return $pages ? array_unique(array_merge(...$pages)) : [];
@@ -525,6 +539,9 @@ class CacheManager {
                 }
             }
         } catch (\Throwable $t) {
+            if ($redis instanceof ClusterAdapter) {
+                OutageMarker::note(); // A cluster primary did not answer: the clear is incomplete.
+            }
             $job['status'] = 'failed';
             $job['error'] = $t->getMessage();
             $job['updated_at'] = time();

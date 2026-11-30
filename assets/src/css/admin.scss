@@ -1798,3 +1798,6 @@ body.admin-color-midnight {
         em { font-style: normal; font-weight: 500; color: $text-color; }
     }
 }
+
+// ARC theme (echoes arc.acemedia.ninja); keep last so it wins over the rules above.
+@import 'arc-theme';

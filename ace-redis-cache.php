@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Ace Redis Cache
  * Description: Smart Redis-powered caching with WordPress Block API support and configurable exclusions for any plugins.
- * Version: 0.10.8
+ * Version: 0.11.0
  * Author: Ace Media
  * Requires at least: 5.0
  * Requires PHP: 7.4
@@ -27,7 +27,7 @@ unset($aceredis_old, $aceredis_new);
 // aceredis-source-only:end
 
 // Define plugin constants
-define('ACEREDIS_CACHE_VERSION', '0.10.8');
+define('ACEREDIS_CACHE_VERSION', '0.11.0');
 define('ACEREDIS_CACHE_PLUGIN_FILE', __FILE__);
 define('ACEREDIS_CACHE_PLUGIN_PATH', plugin_dir_path(__FILE__));
 define('ACEREDIS_CACHE_PLUGIN_URL', plugin_dir_url(__FILE__));
@@ -133,12 +133,15 @@ class AceRedisCacheBootstrap {
             $requirements_met = false;
         }
         
-        // Check if Redis extension is available
-        if (!extension_loaded('redis')) {
+        // Redis (recommended) needs phpredis. Without it the plugin can still use APCu when that
+        // is chosen; the set-up offer for APCu comes from Backend::offer_notice().
+        $aceredis_apcu_chosen = (defined('ACEREDIS_BACKEND') && strtolower((string) ACEREDIS_BACKEND) === 'apcu')
+            || (class_exists('AceMedia\\RedisCache\\Backend') && \AceMedia\RedisCache\Backend::is_apcu());
+        if (!extension_loaded('redis') && !$aceredis_apcu_chosen && !extension_loaded('apcu')) {
             add_action('admin_notices', function() {
                 echo '<div class="notice notice-warning"><p>';
-                echo '<strong>Ace Redis Cache:</strong> The PHP Redis extension is not installed. ';
-                echo 'Please install php-redis to use this plugin.';
+                echo '<strong>Ace Redis Cache:</strong> Redis (recommended) needs the phpredis extension, which is not installed. ';
+                echo 'Ask your host to enable php-redis. Without Redis, the plugin can cache in APCu on a single server, but this server does not have APCu either.';
                 echo '</p></div>';
             });
             // Don't prevent loading, but show warning
@@ -288,6 +291,10 @@ class AceRedisCacheBootstrap {
         if (class_exists('AceMedia\\RedisCache\\OutageMarker')) {
             \AceMedia\RedisCache\OutageMarker::clear();
         }
+        // The APCu state folder and back-end marker, and this site's APCu entries.
+        if (class_exists('AceMedia\\RedisCache\\Backend')) {
+            \AceMedia\RedisCache\Backend::cleanup();
+        }
         delete_transient('aceredis_dropin_error');
     }
     
@@ -311,7 +318,7 @@ class AceRedisCacheBootstrap {
         }
         
         // Status records, transients and the scheduled warm left by the optional integrations.
-        foreach (array('aceredis_varnish_status', 'aceredis_cloudflare_status') as $aceredis_option) {
+        foreach (array('aceredis_varnish_status', 'aceredis_cloudflare_status', 'aceredis_warm_cursor', 'aceredis_warm_last') as $aceredis_option) {
             delete_option($aceredis_option);
             delete_site_option($aceredis_option);
         }
@@ -319,6 +326,7 @@ class AceRedisCacheBootstrap {
             delete_transient($aceredis_transient);
         }
         wp_clear_scheduled_hook('aceredis_opcache_warm');
+        wp_clear_scheduled_hook('aceredis_cache_warm');
 
         // Clean up transients
         delete_transient('aceredis_circuit_breaker');

@@ -17,6 +17,12 @@ class PagePathIndex {
 
     public static function register($redis, $home, $uri, $ttl, $index_key = null) {
         if (!$redis || !method_exists($redis, 'rawCommand') || strlen($uri) > 8192) return false;
+        // The APCu store has no Lua: it runs the same steps under a lock of its own.
+        if (method_exists($redis, 'aceredis_path_register')) {
+            try {
+                return $redis->aceredis_path_register(($index_key ?: self::key($home, $uri)), $uri, max(1, (int) $ttl) + 60, self::LIMIT) === 1;
+            } catch (\Throwable $error) { return false; }
+        }
         // A single-key script works on Redis Cluster and makes the bound/TTL atomic.
         $script = <<<'LUA'
 local now = tonumber(redis.call('TIME')[1])

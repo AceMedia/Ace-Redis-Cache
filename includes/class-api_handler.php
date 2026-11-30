@@ -113,7 +113,7 @@ class API_Handler {
                 'nonce' => [
                     'required' => true,
                     'type' => 'string',
-                    'description' => 'Security nonce'
+                    'description' => 'Security token'
                 ]
             ]
         ]);
@@ -146,7 +146,7 @@ class API_Handler {
                 'nonce' => [
                     'required' => true,
                     'type' => 'string',
-                    'description' => 'Security nonce'
+                    'description' => 'Security token'
                 ]
             ]
         ]);
@@ -160,7 +160,7 @@ class API_Handler {
                 'nonce' => [
                     'required' => true,
                     'type' => 'string',
-                    'description' => 'Security nonce'
+                    'description' => 'Security token'
                 ]
             ]
         ]);
@@ -181,7 +181,7 @@ class API_Handler {
                 'nonce' => [
                     'required' => true,
                     'type' => 'string',
-                    'description' => 'Security nonce'
+                    'description' => 'Security token'
                 ]
             ]
         ]);
@@ -219,7 +219,7 @@ class API_Handler {
                 'nonce' => [
                     'required' => true,
                     'type' => 'string',
-                    'description' => 'Security nonce'
+                    'description' => 'Security token'
                 ]
             ]
         ]);
@@ -294,7 +294,7 @@ class API_Handler {
                 'nonce' => [
                     'required' => true,
                     'type' => 'string',
-                    'description' => 'Security nonce'
+                    'description' => 'Security token'
                 ],
                 'type' => [
                     'required' => false,
@@ -1608,8 +1608,13 @@ class API_Handler {
                             // Connect the way the plugin's own connection does: socket, username and database included.
                             $effective = ConnectionSettings::effective((array) $settings);
                             $socket = ConnectionSettings::page_store_socket((array) $settings);
-                            $primary = Sentinel::endpoint((array) $settings);
-                            if (is_array($primary)) {
+                            $cluster = ClusterAdapter::seeds((array) $settings);
+                            $primary = $cluster ? null : Sentinel::endpoint((array) $settings);
+                            if ($cluster) {
+                                // Redis Cluster: the adapter answers info() across every primary.
+                                $redis = ClusterAdapter::open($cluster, RedisConnection::cluster_options((array) $settings, 2.0));
+                                $connected = (bool) $redis;
+                            } elseif (is_array($primary)) {
                                 $connected = $redis->connect($primary['host'], (int) $primary['port'], 2);
                             } elseif ($primary === false) {
                                 $connected = false; // Sentinel is configured but named no primary.

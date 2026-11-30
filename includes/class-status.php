@@ -119,9 +119,15 @@ class Status {
             'redis' => (!$off && !empty($settings['enabled'])) ? self::redis($settings) : ['ok' => false, 'reason' => $off ? 'off_switch' : 'disabled', 'message' => '', 'ms' => 0.0],
             // Behind Sentinel: which server is the primary now, and when that last changed.
             'sentinel' => (!$off && !empty($settings['enabled'])) ? Sentinel::status($settings) : null,
+            // Redis Cluster: each primary and whether it answers, and the keys across them.
+            'cluster' => (!$off && !empty($settings['enabled'])) ? ClusterAdapter::status($settings) : null,
             'dropins' => self::dropins($settings),
             'outage_markers' => array_values(array_filter(OutageMarker::LAYERS, [OutageMarker::class, 'pending'])),
             'opcache' => self::opcache(),
+            'warmer' => CacheWarmer::status($settings),
+            'backend' => Backend::current($settings),
+            'apcu' => Backend::is_apcu($settings) ? Backend::apcu_status() : null,
+            'local_tier' => Backend::local_tier_status($settings),
         ];
     }
 }

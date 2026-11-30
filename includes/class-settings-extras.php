@@ -1,8 +1,9 @@
 <?php
 /**
- * One place for the settings that live in their own classes (connection options, edge
- * headers, Varnish, Cloudflare), so each of the plugin's three save paths and the import
- * adds a single line instead of four.
+ * One place for the settings that live in their own classes (connection options, Sentinel,
+ * Redis Cluster, edge headers, Varnish, Cloudflare, the cache warmer, the back end and the
+ * local memory tier), so each of the
+ * plugin's three save paths and the import adds a single line instead of four.
  *
  * @package AceMedia\RedisCache
  */
@@ -17,9 +18,12 @@ class SettingsExtras {
     public static function defaults() {
         return ConnectionSettings::defaults()
             + Sentinel::defaults()
+            + ClusterAdapter::defaults()
             + EdgeHeaders::default_settings()
             + VarnishBridge::default_settings()
-            + CloudflarePurge::default_settings();
+            + CloudflarePurge::default_settings()
+            + CacheWarmer::default_settings()
+            + Backend::defaults();
     }
 
     /**
@@ -47,9 +51,12 @@ class SettingsExtras {
             $kept,
             ConnectionSettings::sanitize($input, $existing),
             Sentinel::sanitize($input, $existing),
+            ClusterAdapter::sanitize($input, $existing),
             $edge,
             VarnishBridge::sanitize_settings($input),
-            CloudflarePurge::sanitize_settings($input, $existing)
+            CloudflarePurge::sanitize_settings($input, $existing),
+            CacheWarmer::sanitize_settings($input),
+            Backend::sanitize($input, $existing)
         );
     }
 

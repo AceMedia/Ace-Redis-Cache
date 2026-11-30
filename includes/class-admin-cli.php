@@ -74,8 +74,22 @@ class Admin_CLI {
                 ['item' => 'Block cache', 'value' => self::yes_no($s['block_cache'])],
                 ['item' => 'WP_CACHE', 'value' => self::yes_no($s['wp_cache'])],
                 ['item' => 'Early serve', 'value' => self::yes_no($s['early_serve'])],
-                ['item' => 'Redis', 'value' => $s['redis']['ok'] ? sprintf('answering at %s:%d (%s ms)', $s['host'], $s['port'], $s['redis']['ms']) : ('not connected: ' . ($s['redis']['message'] !== '' ? $s['redis']['message'] : $s['redis']['reason']))],
+                ['item' => 'Back end', 'value' => $s['backend'] === 'apcu' ? 'APCu (this server only)' : 'Redis'],
+                $s['backend'] === 'apcu'
+                    ? ['item' => 'APCu', 'value' => $s['redis']['ok'] ? 'ready: ' . $s['redis']['message'] : ('not ready: ' . ($s['redis']['message'] !== '' ? $s['redis']['message'] : $s['redis']['reason']))]
+                    : ['item' => 'Redis', 'value' => $s['redis']['ok'] ? sprintf('answering at %s:%d (%s ms)', $s['host'], $s['port'], $s['redis']['ms']) : ('not connected: ' . ($s['redis']['message'] !== '' ? $s['redis']['message'] : $s['redis']['reason']))],
             ];
+            if (!empty($s['apcu'])) {
+                $state = $s['apcu']['state'];
+                $rows[] = ['item' => 'APCu memory', 'value' => Backend::describe($s['apcu'])];
+                $writers = [];
+                foreach ((array) $state['writable_by'] as $kind => $can) {
+                    $writers[] = sprintf('%s user %s: %s', $kind === 'cli' ? 'WP-CLI' : 'web', $state['users'][$kind] ?? '?', $can === null ? 'unknown' : ($can ? 'can write' : 'CANNOT write'));
+                }
+                $rows[] = ['item' => 'APCu state file', 'value' => sprintf('%s (%s, mode %s, %d changes waiting)%s', $state['path'], $state['exists'] ? 'present' : 'not yet written', $state['mode'] !== '' ? $state['mode'] : '-', $state['queued'], $writers ? '; ' . implode('; ', $writers) : '')];
+            }
+            $tier = $s['local_tier'];
+            $rows[] = ['item' => 'Local memory tier', 'value' => !$tier['enabled'] ? 'off' : ($tier['ignored'] ? 'on, but ignored on the APCu back end' : sprintf('on, %d second lifetime%s%s', $tier['ttl'], $tier['constant'] ? ' (ACEREDIS_LOCAL_TIER)' : '', $tier['apcu_here'] ? '' : '; APCu is not loaded in WP-CLI, so this only shows the setting'))];
             if (!empty($s['sentinel'])) {
                 $sentinel = $s['sentinel'];
                 $line = $sentinel['primary'] !== ''
@@ -86,6 +100,9 @@ class Admin_CLI {
                 }
                 $rows[] = ['item' => 'Sentinel', 'value' => $line];
             }
+            if (!empty($s['cluster'])) {
+                $rows[] = ['item' => 'Redis Cluster', 'value' => ClusterAdapter::describe($s['cluster'])];
+            }
             foreach ($s['dropins'] as $d) {
                 $state = !$d['installed'] ? 'not installed' : (!$d['ours'] ? 'belongs to something else' : ($d['current'] ? 'installed, current' : 'installed, out of date'));
                 $rows[] = ['item' => $d['file'], 'value' => $state . ($d['active'] ? ', active' : '') . ($d['wanted'] && !$d['installed'] ? ' (settings ask for it)' : '')];
@@ -94,6 +111,7 @@ class Admin_CLI {
             if ($s['opcache']) {
                 $rows[] = ['item' => 'OPcache', 'value' => sprintf('%s%% free, %s%% wasted, %d scripts, hit rate %s%%', $s['opcache']['memory_free_percent'], $s['opcache']['memory_wasted_percent'], $s['opcache']['cached_scripts'], $s['opcache']['hit_rate'])];
             }
+            $rows[] = ['item' => 'Cache warmer', 'value' => self::warmer_line($s['warmer'])];
             \WP_CLI\Utils\format_items('table', $rows, ['item', 'value']);
         }
         // A cache that is switched on but has nothing behind it is a failure for scripts.
@@ -193,25 +211,98 @@ class Admin_CLI {
      *
      * ## OPTIONS
      *
+     * Also drives the cache warmer: `status` shows it, `run` checks its next batch now and
+     * queues the pages that are not stored (even while it is switched off in the settings).
+     *
+     * ## OPTIONS
+     *
      * [<url>...]
-     * : Full URLs on this site. With none, the home page.
+     * : Full URLs on this site, or `status`, or `run`. With none, the home page.
      *
      * [--mark-only]
      * : Only mark the pages stale; they refresh when next visited.
+     *
+     * [--limit=<n>]
+     * : With run: URLs to check (default: the warm_batch setting).
+     *
+     * [--now]
+     * : With run: fetch the queued pages straight away instead of waiting for the refresher.
+     *
+     * [--format=<format>]
+     * : With status: table or json.
+     * ---
+     * default: table
+     * ---
      *
      * ## EXAMPLES
      *
      *     wp aceredis warm
      *     wp aceredis warm https://example.com/news/ https://example.com/sport/
+     *     wp aceredis warm status
+     *     wp aceredis warm run --limit=100 --now
      */
     public static function cmd_warm($args, $assoc) {
         $plugin = self::plugin();
+        if (isset($args[0]) && in_array($args[0], ['status', 'run'], true)) {
+            self::warmer($plugin, $args[0], $assoc);
+            return;
+        }
         $urls = $args ? array_values($args) : [home_url('/')];
         $queued = $plugin->refresh_urls($urls, empty($assoc['mark-only']));
         if ($queued === false) {
             \WP_CLI::error('The page cache is not running here.');
         }
         \WP_CLI::success(sprintf('%d refreshes queued for %d URLs.', (int) $queued, count($urls)));
+    }
+
+    /** `wp aceredis warm status|run`. */
+    private static function warmer($plugin, $action, array $assoc) {
+        $settings = (array) SettingsStore::get_settings([]) + SettingsExtras::defaults();
+        if ($action === 'status') {
+            $w = CacheWarmer::status($settings);
+            if (($assoc['format'] ?? 'table') === 'json') {
+                \WP_CLI::line(wp_json_encode($w));
+                return;
+            }
+            $last = $w['last'];
+            $rows = [
+                ['item' => 'Warmer', 'value' => self::warmer_line($w)],
+                ['item' => 'Batch', 'value' => (string) $w['batch']],
+                ['item' => 'Interval (minutes)', 'value' => (string) $w['interval']],
+                ['item' => 'Load limit', 'value' => $w['max_load'] > 0 ? (string) $w['max_load'] : 'none'],
+                ['item' => 'URL cap', 'value' => (string) $w['max_urls']],
+                ['item' => 'Next run', 'value' => $w['next_run'] ? gmdate('Y-m-d H:i:s', $w['next_run']) . ' UTC' : 'not scheduled'],
+                ['item' => 'Cursor', 'value' => (string) $w['cursor']],
+                ['item' => 'Last run', 'value' => $last ? sprintf('%s UTC: %s, %d checked, %d missing, %d queued of %d', gmdate('Y-m-d H:i:s', (int) $last['time']), $last['status'], $last['checked'], $last['missing'], $last['queued'], $last['total']) : 'never'],
+            ];
+            \WP_CLI\Utils\format_items('table', $rows, ['item', 'value']);
+            return;
+        }
+        $limit = isset($assoc['limit']) ? max(1, (int) $assoc['limit']) : null;
+        $r = CacheWarmer::run($plugin, $settings, $limit);
+        if ($r['status'] !== 'ok') {
+            \WP_CLI::warning($r['status']);
+            return;
+        }
+        \WP_CLI::success(sprintf('%d checked, %d not stored, %d queued; next run starts at %d of %d.', $r['checked'], $r['missing'], $r['queued'], $r['cursor'], $r['total']));
+        if (!empty($assoc['now']) && $r['queued'] > 0) {
+            $plugin->run_sitemap_prime_batch();
+            // The refresher stands down when the box is busy, leaving the pages queued.
+            $left = $plugin->missing_page_urls($r['missing_urls']);
+            if (is_array($left) && $left) {
+                \WP_CLI::warning(sprintf('%d of them are still not stored; they stay queued for the refresher.', count($left)));
+            } else {
+                \WP_CLI::log('All of them are stored now.');
+            }
+        }
+    }
+
+    /** One line for the warmer's state. */
+    private static function warmer_line(array $w) {
+        if ($w['enabled']) {
+            return sprintf('on, %d URLs every %d minutes', $w['batch'], $w['interval']);
+        }
+        return $w['setting'] ? 'switched on, but the page cache is off' : 'off';
     }
 
     /**

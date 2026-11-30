@@ -791,7 +791,7 @@ class BlockCache {
             $this->cache_manager->set($key, $entry, $ttl);
             $path = $this->current_path();
             $member = self::index_member($key, $path);
-            $pipe = $redis->multi(\Redis::PIPELINE);
+            $pipe = $redis->multi(class_exists('\\Redis', false) ? \Redis::PIPELINE : ApcuStore::PIPELINE);
             foreach ($deps as $id) {
                 $pipe->sAdd($p . 'idx:' . $id, $member);
                 $pipe->expire($p . 'idx:' . $id, $this->ttl);
@@ -1185,7 +1185,7 @@ class BlockCache {
         if ($redis && $this->stats) {
             try {
                 $key = $this->prefix() . 'stats:' . gmdate('Ymd');
-                $pipe = $redis->multi(\Redis::PIPELINE);
+                $pipe = $redis->multi(class_exists('\\Redis', false) ? \Redis::PIPELINE : ApcuStore::PIPELINE);
                 foreach ($this->stats as $field => $by) {
                     if ($by) {
                         $pipe->hIncrBy($key, $field, $by);
@@ -1305,7 +1305,7 @@ class BlockCache {
                 try {
                     $members = (array) $redis->sMembers($p . 'idx:' . $one);
                     list($keys, $paths) = self::parse_members($members);
-                    $pipe = $redis->multi(\Redis::PIPELINE);
+                    $pipe = $redis->multi(class_exists('\\Redis', false) ? \Redis::PIPELINE : ApcuStore::PIPELINE);
                     foreach ($keys as $k) {
                         $pipe->del($k);
                     }

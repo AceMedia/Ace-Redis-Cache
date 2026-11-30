@@ -113,6 +113,1616 @@ if (!function_exists('aceredis_sentinel_primary')) {
     }
 }
 
+if (!class_exists('AceRedisClusterAdapter', false)) {
+    /**
+     * Redis Cluster adapter: the same class body as ClusterAdapter in the plugin, which cannot be
+     * loaded this early. A unit test keeps the copies in step.
+     */
+    class AceRedisClusterAdapter {
+        // aceredis-cluster:start
+        /** A cluster node listens here unless told otherwise. */
+        const DEFAULT_PORT = 6379;
+
+        /** Most seed nodes that are stored or tried. */
+        const MAX_NODES = 16;
+
+        /** Setting key => the constant that overrides it. */
+        const CONSTANTS = [
+            'cluster_nodes' => 'ACEREDIS_CLUSTER_NODES',
+        ];
+
+        /** Verbs whose keys may all be given in one call: split into one command per key. */
+        const SPLIT_SUM = ['DEL', 'UNLINK', 'EXISTS', 'TOUCH'];
+
+        /** Verbs whose key follows a subcommand (MEMORY USAGE key, OBJECT ENCODING key). */
+        const KEY_SECOND = ['MEMORY', 'OBJECT'];
+
+        /** INFO fields that are summed across primaries; every other field is the first node's. */
+        const INFO_SUM = '/^(connected_clients|blocked_clients|used_memory|used_memory_rss|used_memory_peak|maxmemory|total_[a-z_]+|keyspace_hits|keyspace_misses|expired_keys|evicted_keys|rejected_connections|instantaneous_[a-z_]+|sync_[a-z_]+)$/';
+
+        /** @var object The cluster client (\RedisCluster, or a stand-in in tests). */
+        private $client;
+
+        /** @var array|null Commands queued by multi()/pipeline(), or null when none is open. */
+        private $queue = null;
+
+        /** Room for the node index inside a SCAN position: (node cursor * SCAN_NODES) + index + 1. */
+        const SCAN_NODES = 1024;
+
+        /** @var string|null Last error this class raised itself. */
+        private $error = null;
+
+        /** @var string Why the last open() gave null. */
+        public static $open_error = '';
+
+        /** @var bool False once close() has run. */
+        private $open = true;
+
+        /** @param object $client A connected \RedisCluster (or a stand-in with the same calls). */
+        public function __construct($client) {
+            $this->client = $client;
+        }
+
+        /** @return array The setting with its default value. */
+        public static function defaults() {
+            return ['cluster_nodes' => ''];
+        }
+
+        /**
+         * Clean the setting. A key missing from the input (a field disabled because a constant
+         * overrides it is not submitted) keeps its stored value.
+         */
+        public static function sanitize(array $input, array $existing = []) {
+            $value = array_key_exists('cluster_nodes', $input) ? $input['cluster_nodes'] : ($existing['cluster_nodes'] ?? '');
+            return ['cluster_nodes' => implode("\n", self::parse($value))];
+        }
+
+        /**
+         * Seed nodes from the constant, else the given settings.
+         *
+         * @param array $settings Plugin settings.
+         * @return string[] host:port entries; empty means Cluster is not in use.
+         */
+        public static function seeds(array $settings = []) {
+            if (defined('ACEREDIS_CLUSTER_NODES')) {
+                return self::parse(constant('ACEREDIS_CLUSTER_NODES'));
+            }
+            return self::parse($settings['cluster_nodes'] ?? '');
+        }
+
+        /**
+         * Parse seed nodes: host or host:port, one per line or separated by commas, semicolons or
+         * spaces. Hosts are lower-cased, duplicates dropped, at most MAX_NODES kept.
+         *
+         * @param mixed $raw String or list.
+         * @return string[]
+         */
+        public static function parse($raw) {
+            if (is_array($raw)) {
+                $raw = implode("\n", array_filter($raw, 'is_scalar'));
+            }
+            $out = [];
+            foreach (preg_split('/[\s,;]+/', is_scalar($raw) ? (string) $raw : '') as $entry) {
+                $entry = trim((string) $entry);
+                if ($entry === '') {
+                    continue;
+                }
+                if (preg_match('/^\[([0-9A-Fa-f:]+)\](?::(\d{1,5}))?$/', $entry, $m)) {
+                    $host = '[' . strtolower($m[1]) . ']';
+                } elseif (preg_match('/^([A-Za-z0-9._-]+)(?::(\d{1,5}))?$/', $entry, $m)) {
+                    $host = strtolower($m[1]);
+                } else {
+                    continue;
+                }
+                $port = isset($m[2]) ? (int) $m[2] : self::DEFAULT_PORT;
+                if ($port < 1 || $port > 65535) {
+                    continue;
+                }
+                $out[$host . ':' . $port] = true;
+                if (count($out) >= self::MAX_NODES) {
+                    break;
+                }
+            }
+            return array_keys($out);
+        }
+
+        /**
+         * Connect to a cluster through its seed nodes.
+         *
+         * @param string[] $seeds   host:port entries (see parse()).
+         * @param array    $options timeout, read_timeout (seconds), persistent (bool),
+         *                          password, username, tls (bool), tls_context (stream context array).
+         * @return self|null Null when the extension has no cluster client or no seed answers.
+         */
+        public static function open(array $seeds, array $options = []) {
+            self::$open_error = '';
+            if (!$seeds || !class_exists('RedisCluster')) {
+                self::$open_error = $seeds ? 'This PHP has no Redis Cluster client (phpredis).' : 'No cluster nodes are set.';
+                return null;
+            }
+            $auth = null;
+            if (isset($options['password']) && (string) $options['password'] !== '') {
+                $auth = isset($options['username']) && (string) $options['username'] !== ''
+                    ? [(string) $options['username'], (string) $options['password']]
+                    : (string) $options['password'];
+            }
+            if (!empty($options['tls'])) {
+                $seeds = array_map(function ($seed) { return 'tls://' . $seed; }, $seeds);
+            }
+            $args = [
+                null,
+                array_values($seeds),
+                (float) ($options['timeout'] ?? 1.5),
+                (float) ($options['read_timeout'] ?? 1.5),
+                !empty($options['persistent']),
+                $auth,
+            ];
+            if (!empty($options['tls'])) {
+                $args[] = isset($options['tls_context']) && is_array($options['tls_context']) ? $options['tls_context'] : [];
+            }
+            try {
+                $class = 'RedisCluster';
+                $client = new $class(...$args);
+            } catch (\Throwable $error) {
+                self::$open_error = $error->getMessage();
+                // The drop-ins load this before the plugin's Logger exists.
+                if (class_exists(__NAMESPACE__ . '\\Logger')) {
+                    Logger::problem('Redis Cluster: no seed node answered (' . $error->getMessage() . ')');
+                }
+                return null;
+            }
+            return new self($client);
+        }
+
+        /** @return object The wrapped cluster client. */
+        public function cluster() {
+            return $this->client;
+        }
+
+        /** CLIENT subcommands, as the ordinary client's client('SETNAME', ...) and client('LIST'). */
+        public function client(...$args) {
+            return $this->client_command(false, ...$args);
+        }
+
+        // ---------------------------------------------------------------- nodes
+
+        /** @return array Primaries as [host, port] pairs, from the client's slot map. */
+        public function primaries() {
+            $nodes = [];
+            foreach ((array) $this->client->_masters() as $node) {
+                if (is_array($node) && isset($node[0], $node[1])) {
+                    $nodes[] = [(string) $node[0], (int) $node[1]];
+                } elseif (is_string($node) && strpos($node, ':') !== false) {
+                    $at = strrpos($node, ':');
+                    $nodes[] = [substr($node, 0, $at), (int) substr($node, $at + 1)];
+                }
+            }
+            usort($nodes, function ($a, $b) {
+                return strcmp($a[0] . ':' . $a[1], $b[0] . ':' . $b[1]);
+            });
+            return $nodes;
+        }
+
+        /** @return array host:port => true when the primary answered PING, false when not. */
+        public function node_status() {
+            $status = [];
+            foreach ($this->primaries() as $node) {
+                try {
+                    $up = (bool) $this->client->ping($node);
+                } catch (\Throwable $error) {
+                    $up = false;
+                }
+                $status[$node[0] . ':' . $node[1]] = $up;
+            }
+            return $status;
+        }
+
+        // ---------------------------------------------------------------- connection
+
+        /** Credentials are given to open(); a later auth() has nothing to change. */
+        public function auth($credentials) {
+            return $this->open;
+        }
+
+        /** A cluster is reached through open(); connect() on an adapter never reconnects. */
+        public function connect() {
+            $this->error = 'A Redis Cluster is opened from its seed nodes, not with connect().';
+            return false;
+        }
+
+        public function isConnected() {
+            return $this->open;
+        }
+
+        public function close() {
+            $this->open = false;
+            try {
+                return (bool) $this->client->close();
+            } catch (\Throwable $error) {
+                return false;
+            }
+        }
+
+        public function setOption($option, $value) {
+            return $this->client->setOption($option, $value);
+        }
+
+        public function getOption($option) {
+            return $this->client->getOption($option);
+        }
+
+        public function getLastError() {
+            if ($this->error !== null) {
+                return $this->error;
+            }
+            return $this->client->getLastError();
+        }
+
+        public function clearLastError() {
+            $this->error = null;
+            return $this->client->clearLastError();
+        }
+
+        /** Database 0 is the only one a cluster has. */
+        public function select($db) {
+            if ((int) $db === 0) {
+                return true;
+            }
+            $this->error = 'A Redis Cluster only has database 0.';
+            return false;
+        }
+
+        /** True only when every primary answers; getLastError() names the ones that did not. */
+        public function ping() {
+            if ($this->queue !== null) {
+                return $this->enqueue('ping', []);
+            }
+            $down = array_keys(array_filter($this->node_status(), function ($up) { return !$up; }));
+            if ($down) {
+                $this->error = 'Redis Cluster nodes not answering: ' . implode(', ', $down);
+                return false;
+            }
+            return true;
+        }
+
+        // ---------------------------------------------------------------- one-key commands
+
+        public function get($key) { return $this->call('get', func_get_args()); }
+        public function set($key, $value, $options = null) { return $this->call('set', func_get_args()); }
+        public function setex($key, $ttl, $value) { return $this->call('setex', func_get_args()); }
+        public function expire($key, $ttl) { return $this->call('expire', func_get_args()); }
+        public function ttl($key) { return $this->call('ttl', func_get_args()); }
+        public function incr($key) { return $this->call('incr', func_get_args()); }
+        public function incrBy($key, $by) { return $this->call('incrBy', func_get_args()); }
+        public function decrBy($key, $by) { return $this->call('decrBy', func_get_args()); }
+        public function strlen($key) { return $this->call('strlen', func_get_args()); }
+        public function sAdd($key, ...$members) { return $this->call('sAdd', func_get_args()); }
+        public function sMembers($key) { return $this->call('sMembers', func_get_args()); }
+        public function hGetAll($key) { return $this->call('hGetAll', func_get_args()); }
+        public function hIncrBy($key, $field, $by) { return $this->call('hIncrBy', func_get_args()); }
+
+        /** del/unlink/exists take one key, a list, or several arguments: one command per key, summed. */
+        public function del(...$keys) { return $this->sum_per_key('del', $keys); }
+        public function unlink(...$keys) { return $this->sum_per_key('unlink', $keys); }
+        public function exists(...$keys) { return $this->sum_per_key('exists', $keys); }
+
+        /** One GET per key, so keys in different slots never meet. Values in the order asked. */
+        public function mget(array $keys) {
+            if ($this->queue !== null) {
+                return $this->enqueue('mget', [$keys]);
+            }
+            $out = [];
+            try {
+                foreach (array_values($keys) as $key) {
+                    $out[] = self::nil($this->client->get((string) $key));
+                }
+            } catch (\Throwable $error) {
+                throw self::failure($error); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- An exception message is never output; callers log it or show it escaped.
+            }
+            return $out;
+        }
+
+        // ---------------------------------------------------------------- raw commands
+
+        /**
+         * rawCommand('VERB', key, ...) in the ordinary client's order. The routing key is put
+         * first for the cluster client. A verb with no key to route by is answered across the
+         * primaries where that makes sense, and otherwise refused with an exception, never a
+         * silent false.
+         */
+        public function rawCommand($verb, ...$args) {
+            if ($this->queue !== null) {
+                return $this->enqueue('rawCommand', func_get_args());
+            }
+            try {
+                return $this->raw_command($verb, $args);
+            } catch (\Throwable $error) {
+                throw self::failure($error); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- An exception message is never output; callers log it or show it escaped.
+            }
+        }
+
+        /** rawCommand() without the exception mapping. */
+        private function raw_command($verb, array $args) {
+            $upper = strtoupper((string) $verb);
+            switch ($upper) {
+                case 'PING':
+                    return $this->ping() ? 'PONG' : false;
+                case 'SELECT':
+                    return $this->select($args[0] ?? 0);
+                case 'DBSIZE':
+                    return $this->dbSize();
+                case 'FLUSHDB':
+                    return $this->flushDb();
+                case 'INFO':
+                    return $this->info_text(isset($args[0]) ? (string) $args[0] : null);
+                case 'CONFIG':
+                    return $this->config(...$args);
+                case 'CLIENT':
+                    return $this->client_command(true, ...$args);
+                case 'MGET':
+                    return $this->mget($args);
+                case 'EVAL':
+                case 'EVALSHA':
+                    if ((int) ($args[1] ?? 0) < 1 || !isset($args[2])) {
+                        throw self::failure('Redis Cluster: ' . $upper . ' needs at least one key to route by.'); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- An exception message is never output; callers log it or show it escaped.
+                    }
+                    return self::nil($this->client->rawCommand((string) $args[2], $upper, ...$args));
+            }
+            if (in_array($upper, self::SPLIT_SUM, true)) {
+                return $this->sum_per_key(strtolower($upper), $args);
+            }
+            if (in_array($upper, self::KEY_SECOND, true)) {
+                $sub = strtoupper((string) ($args[0] ?? ''));
+                if ($upper === 'MEMORY' && $sub !== 'USAGE') {
+                    return $this->first_node_raw($upper, $args);
+                }
+                if (!isset($args[1])) {
+                    throw self::failure('Redis Cluster: ' . $upper . ' ' . $sub . ' needs a key to route by.'); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- An exception message is never output; callers log it or show it escaped.
+                }
+                return self::nil($this->client->rawCommand((string) $args[1], $upper, ...$args));
+            }
+            if (in_array($upper, ['SCAN', 'KEYS', 'SENTINEL', 'MULTI', 'EXEC', 'FLUSHALL'], true) || !isset($args[0])) {
+                throw self::failure('Redis Cluster: raw ' . $upper . ' has no key to route by.'); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- An exception message is never output; callers log it or show it escaped.
+            }
+            return self::nil($this->client->rawCommand((string) $args[0], $upper, ...$args));
+        }
+
+        // ---------------------------------------------------------------- pipelines
+
+        /** Start queueing. The adapter itself is the pipe: exec() runs one command per key. */
+        public function pipeline() {
+            $this->queue = [];
+            return $this;
+        }
+
+        /** Same as pipeline(): a MULTI cannot span nodes, so this is never atomic. */
+        public function multi($mode = null) {
+            $this->queue = [];
+            return $this;
+        }
+
+        /**
+         * Run the queued commands one at a time. Results come back in order; a command that
+         * fails gives false in its place and the rest still run.
+         *
+         * @return array|false False when nothing was queued.
+         */
+        public function exec() {
+            if ($this->queue === null) {
+                return false;
+            }
+            $queue = $this->queue;
+            $this->queue = null;
+            $out = [];
+            foreach ($queue as $entry) {
+                try {
+                    $out[] = $this->{$entry[0]}(...$entry[1]);
+                } catch (\Throwable $error) {
+                    $this->error = $error->getMessage();
+                    $out[] = false;
+                }
+            }
+            return $out;
+        }
+
+        public function discard() {
+            $this->queue = null;
+            return true;
+        }
+
+        // ---------------------------------------------------------------- whole-cluster commands
+
+        /**
+         * SCAN every primary in turn behind one iterator. Start with $it = null; $it becomes a
+         * positive token between batches and 0 when the last node is done; a call with $it === 0
+         * returns false, as the ordinary client does. A node that cannot be reached throws, so a
+         * walk is never reported complete when it was not.
+         */
+        public function scan(&$it, $pattern = null, $count = 0) {
+            if ($it === 0 || $it === '0') {
+                return false;
+            }
+            // The position is a plain integer, so it survives being stored between requests
+            // (the background clear job keeps it in an option).
+            $index = 0;
+            $cursor = null;
+            if ($it !== null) {
+                $position = (int) $it - 1;
+                if ($position < 0) {
+                    $it = 0;
+                    return false;
+                }
+                $index = $position % self::SCAN_NODES;
+                $cursor = intdiv($position, self::SCAN_NODES);
+                $cursor = $cursor > 0 ? $cursor : null;
+            }
+            $nodes = $this->primaries();
+            if (!isset($nodes[$index])) {
+                $it = 0;
+                return [];
+            }
+            try {
+                if ($cursor === null) {
+                    // A stopped node answers SCAN with an empty, finished walk and no error: ask it first.
+                    $this->require_node($nodes[$index]);
+                }
+                $keys = $this->client->scan($cursor, $nodes[$index], $pattern, (int) $count);
+            } catch (\Throwable $error) {
+                throw self::failure($error); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- An exception message is never output; callers log it or show it escaped.
+            }
+            if (!$cursor) {
+                $index++;
+                $cursor = 0;
+            }
+            if ($index >= count($nodes)) {
+                $it = 0;
+            } elseif ((int) $cursor > intdiv(PHP_INT_MAX, self::SCAN_NODES) - 1) {
+                throw self::failure('Redis Cluster scan position is too large to carry.');
+            } else {
+                $it = (int) $cursor * self::SCAN_NODES + $index + 1;
+            }
+            return is_array($keys) ? $keys : [];
+        }
+
+        /** Keys in every primary, summed. Throws when a primary cannot be reached. */
+        public function dbSize() {
+            $total = 0;
+            try {
+                foreach ($this->primaries() as $node) {
+                    $total += (int) $this->client->dbSize($node);
+                }
+            } catch (\Throwable $error) {
+                throw self::failure($error); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- An exception message is never output; callers log it or show it escaped.
+            }
+            return $total;
+        }
+
+        /** Empty every primary. True only when every one of them was emptied. */
+        public function flushDb($async = null) {
+            $all = true;
+            foreach ($this->primaries() as $node) {
+                try {
+                    $done = $async === null ? $this->client->flushDb($node) : $this->client->flushDb($node, (bool) $async);
+                } catch (\Throwable $error) {
+                    $this->error = 'Redis Cluster node ' . $node[0] . ':' . $node[1] . ' was not emptied: ' . $error->getMessage();
+                    $done = false;
+                }
+                $all = $all && (bool) $done;
+            }
+            return $all;
+        }
+
+        /**
+         * INFO merged across primaries: counters and memory summed, keyspace lines added up, every
+         * other field from the first node that answered. Adds cluster_nodes, cluster_nodes_down.
+         * Unreachable primaries are counted, not fatal, so status screens still show something.
+         */
+        public function info($section = null) {
+            $merged = [];
+            $down = 0;
+            $answered = 0;
+            $nodes = $this->primaries();
+            foreach ($nodes as $node) {
+                try {
+                    $info = $section === null ? $this->client->info($node) : $this->client->info($node, $section);
+                } catch (\Throwable $error) {
+                    $info = false;
+                }
+                if (!is_array($info)) {
+                    $down++;
+                    continue;
+                }
+                $answered++;
+                foreach ($info as $field => $value) {
+                    if (!array_key_exists($field, $merged)) {
+                        $merged[$field] = $value;
+                    } elseif (preg_match('/^db\d+$/', (string) $field)) {
+                        $merged[$field] = self::add_keyspace((string) $merged[$field], (string) $value);
+                    } elseif (preg_match(self::INFO_SUM, (string) $field) && is_numeric($value) && is_numeric($merged[$field])) {
+                        $merged[$field] = $merged[$field] + $value;
+                    }
+                }
+            }
+            if (!$answered) {
+                return false;
+            }
+            foreach (['used_memory', 'used_memory_rss', 'used_memory_peak', 'maxmemory'] as $field) {
+                if (isset($merged[$field], $merged[$field . '_human'])) {
+                    $merged[$field . '_human'] = self::human((float) $merged[$field]);
+                }
+            }
+            $merged['cluster_nodes'] = count($nodes);
+            $merged['cluster_nodes_down'] = $down;
+            return $merged;
+        }
+
+        /** CONFIG GET answered by the first primary that answers; CONFIG SET sent to each. */
+        public function config($operation, $name = null, $value = null) {
+            $operation = strtoupper((string) $operation);
+            $nodes = $this->primaries();
+            $all = (bool) $nodes;
+            foreach ($nodes as $node) {
+                try {
+                    $reply = $operation === 'SET' ? $this->client->config($node, 'SET', $name, $value) : $this->client->config($node, $operation, $name);
+                } catch (\Throwable $error) {
+                    $reply = false;
+                }
+                if ($operation !== 'SET' && $reply !== false) {
+                    return self::pairs($reply);
+                }
+                $all = $all && $reply !== false;
+            }
+            return $operation === 'SET' ? $all : false;
+        }
+
+        // ---------------------------------------------------------------- helpers
+
+        /**
+         * CLIENT SETNAME on every primary; CLIENT LIST joined across them (text for the raw
+         * command, a list of parsed rows for client('LIST'), as the ordinary client gives); other
+         * subcommands answered by the first primary.
+         */
+        private function client_command($raw, ...$args) {
+            $sub = strtoupper((string) ($args[0] ?? ''));
+            $joined = $raw ? '' : [];
+            $named = false;
+            foreach ($this->primaries() as $node) {
+                try {
+                    $reply = $raw ? $this->client->rawCommand($node, 'CLIENT', ...$args) : $this->client->client($node, ...$args);
+                } catch (\Throwable $error) {
+                    continue;
+                }
+                if ($sub === 'LIST') {
+                    if ($raw) {
+                        $joined .= is_string($reply) ? rtrim($reply, "\n") . "\n" : '';
+                    } elseif (is_array($reply)) {
+                        $joined = array_merge($joined, $reply);
+                    }
+                } elseif ($sub === 'SETNAME') {
+                    $named = $named || (bool) $reply;
+                } else {
+                    return $reply;
+                }
+            }
+            return $sub === 'LIST' ? $joined : $named;
+        }
+
+        /**
+         * The exception to throw: a \RedisException where the extension is loaded, so callers
+         * that catch the ordinary client's exception (retry loops) catch the cluster's too.
+         *
+         * @param \Throwable|string $cause
+         * @return \RuntimeException
+         */
+        private static function failure($cause) {
+            if ($cause instanceof \Throwable && class_exists('RedisException', false) && $cause instanceof \RedisException) {
+                return $cause;
+            }
+            $message = $cause instanceof \Throwable ? $cause->getMessage() : (string) $cause;
+            if (strpos($message, 'Redis Cluster') === false) {
+                $message = 'Redis Cluster: ' . $message;
+            }
+            return class_exists('RedisException', false) ? new \RedisException($message) : new \RuntimeException($message);
+        }
+
+        /** Throw when a primary does not answer PING. */
+        private function require_node(array $node) {
+            try {
+                $up = (bool) $this->client->ping($node);
+            } catch (\Throwable $error) {
+                $up = false;
+            }
+            if (!$up) {
+                throw self::failure('Redis Cluster node ' . $node[0] . ':' . $node[1] . ' is not answering.'); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- An exception message is never output; callers log it or show it escaped.
+            }
+        }
+
+        /** The cluster client gives null for a missing value where the ordinary one gives false. */
+        private static function nil($reply) {
+            return $reply === null ? false : $reply;
+        }
+
+        /** CONFIG GET comes back as [name, value, ...] from the cluster client; make it name => value. */
+        private static function pairs($reply) {
+            if (!is_array($reply) || !$reply || !array_key_exists(0, $reply)) {
+                return $reply;
+            }
+            $out = [];
+            for ($i = 0; $i + 1 < count($reply); $i += 2) {
+                $out[(string) $reply[$i]] = $reply[$i + 1];
+            }
+            return $out;
+        }
+
+        /** A keyless raw command answered by the first primary that answers. */
+        private function first_node_raw($verb, array $args) {
+            foreach ($this->primaries() as $node) {
+                try {
+                    return $this->client->rawCommand($node, $verb, ...$args);
+                } catch (\Throwable $error) {
+                    continue;
+                }
+            }
+            return false;
+        }
+
+        /** INFO as the text the raw command would give. */
+        private function info_text($section) {
+            $info = $this->info($section);
+            if (!is_array($info)) {
+                return false;
+            }
+            $lines = [];
+            foreach ($info as $field => $value) {
+                $lines[] = $field . ':' . (is_scalar($value) ? (string) $value : '');
+            }
+            return implode("\r\n", $lines) . "\r\n";
+        }
+
+        private function call($method, array $args) {
+            if ($this->queue !== null) {
+                return $this->enqueue($method, $args);
+            }
+            try {
+                return $this->client->$method(...$args);
+            } catch (\Throwable $error) {
+                throw self::failure($error); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- An exception message is never output; callers log it or show it escaped.
+            }
+        }
+
+        private function enqueue($method, array $args) {
+            $this->queue[] = [$method, $args];
+            return $this;
+        }
+
+        private function sum_per_key($method, array $keys) {
+            if ($this->queue !== null) {
+                return $this->enqueue($method, $keys);
+            }
+            if (count($keys) === 1 && is_array($keys[0])) {
+                $keys = $keys[0];
+            }
+            $total = 0;
+            try {
+                foreach ($keys as $key) {
+                    $total += (int) $this->client->$method((string) $key);
+                }
+            } catch (\Throwable $error) {
+                throw self::failure($error); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- An exception message is never output; callers log it or show it escaped.
+            }
+            return $total;
+        }
+
+        private static function add_keyspace($a, $b) {
+            parse_str(str_replace(',', '&', $a), $x);
+            parse_str(str_replace(',', '&', $b), $y);
+            $keys = (int) ($x['keys'] ?? 0) + (int) ($y['keys'] ?? 0);
+            $avg = $keys > 0 ? (int) round(((int) ($x['avg_ttl'] ?? 0) * (int) ($x['keys'] ?? 0) + (int) ($y['avg_ttl'] ?? 0) * (int) ($y['keys'] ?? 0)) / $keys) : 0;
+            return 'keys=' . $keys . ',expires=' . ((int) ($x['expires'] ?? 0) + (int) ($y['expires'] ?? 0)) . ',avg_ttl=' . $avg;
+        }
+
+        private static function human($bytes) {
+            $units = ['B', 'K', 'M', 'G', 'T'];
+            $i = 0;
+            while ($bytes >= 1024 && $i < count($units) - 1) {
+                $bytes /= 1024;
+                $i++;
+            }
+            return $i === 0 ? (string) (int) $bytes . 'B' : sprintf('%.2f%s', $bytes, $units[$i]);
+        }
+        // aceredis-cluster:end
+    }
+}
+
+if (!class_exists('AceRedisApcuStore', false)) {
+    /**
+     * APCu store for a site with no Redis: the same code as ApcuStore in the plugin
+     * (includes/class-apcu-store.php), between the markers. Change every copy together.
+     */
+    class AceRedisApcuStore {
+        // aceredis-apcu-store:start
+        const VERSION_LABEL     = 'APCu';
+        const DEFAULT_MAX_VALUE = 2097152;   // 2 MB per value.
+        const DEFAULT_MAX_TOTAL = 134217728; // 128 MB per site.
+        const DEFAULT_RESERVE   = 0.10;      // Refuse writes when less than 10% of APCu is free.
+        const STATE_MAX_OPS     = 1000;      // Past this many queued changes, the file says "flush".
+        const SHARED_KEYS       = '/(?:^|:)(?:gen|site_version)$/';
+        const OPT_SERIALIZER    = 1;         // Same number as \Redis::OPT_SERIALIZER.
+        const PIPELINE          = 2;         // Same number as \Redis::PIPELINE.
+        const PATTERN_KEY       = "\0pattern:"; // Stand-in key a relay scan returns (see scan()).
+
+        /** @var string */
+        protected $prefix;
+        /** @var string */
+        protected $state_file;
+        /** @var bool True in WP-CLI, phpdbg or wherever APCu is not usable: changes go to the file. */
+        protected $relay;
+        /** @var int */
+        protected $max_value;
+        /** @var int */
+        protected $max_total;
+        /** @var float */
+        protected $reserve;
+        /** @var string */
+        protected $shared_keys;
+        /** @var array<int,mixed> */
+        protected $options = [];
+        /** @var string|null */
+        protected $last_error = null;
+        /** @var array<int,array>|null Queued calls between multi()/pipeline() and exec(). */
+        protected $queue = null;
+        /** @var array<string,array> scan() snapshots by cursor. */
+        protected $scans = [];
+        /** @var int */
+        protected $scan_seq = 0;
+        /** @var bool|null Memoised "APCu has room", checked again after $slice bytes written. */
+        protected $room = null;
+        /** @var int Bytes written since room was last checked. */
+        protected $written = 0;
+        /** @var int A quarter of the reserve, so a busy request cannot write through it unseen. */
+        protected $slice = 65536;
+        /** @var array|null Shared state, read once per request (and after each write to it). */
+        protected $state = null;
+        /** @var array<string,array> Relay changes not yet written to the state file. */
+        protected $pending = [];
+        /** @var float */
+        protected $pending_since = 0.0;
+        /** @var bool */
+        protected $shutdown_hooked = false;
+        /** @var array<string,int> */
+        protected $stats = ['hits' => 0, 'misses' => 0, 'writes' => 0, 'refused_full' => 0, 'refused_large' => 0, 'relayed' => 0, 'applied' => 0];
+
+        /**
+         * Per-site prefix from the same salt source the drop-ins use for the Redis namespace
+         * (WP_CACHE_KEY_SALT, DB_NAME, table prefix), so two sites in one pool never meet.
+         *
+         * @param string $salt_source
+         * @return string
+         */
+        public static function site_prefix($salt_source) {
+            return 'aceredis_as:' . substr(md5((string) $salt_source), 0, 12) . ':';
+        }
+
+        /** The salt the drop-ins use for this site's Redis namespace, so the prefix matches everywhere. */
+        public static function install_salt() {
+            return (defined('WP_CACHE_KEY_SALT') ? (string) constant('WP_CACHE_KEY_SALT') : '')
+                . '|' . (defined('DB_NAME') ? (string) constant('DB_NAME') : '')
+                . '|' . (isset($GLOBALS['table_prefix']) ? (string) $GLOBALS['table_prefix'] : '');
+        }
+
+        /** Folder for the state file and the back-end marker: wp-content/cache/aceredis. */
+        public static function state_dir() {
+            return (defined('WP_CONTENT_DIR') ? (string) constant('WP_CONTENT_DIR') : (defined('ABSPATH') ? constant('ABSPATH') . 'wp-content' : '.')) . '/cache/aceredis';
+        }
+
+        /** The store for this WordPress install. */
+        public static function for_install(array $config = []) {
+            return new self(self::site_prefix(self::install_salt()), self::state_dir(), $config);
+        }
+
+        /**
+         * The chosen back end: ACEREDIS_BACKEND, then the plugin setting, then (for the page
+         * drop-in, which cannot read settings) the marker file the plugin keeps beside the state
+         * file. Anything but "apcu" means Redis. Never decided by what happens to be reachable.
+         *
+         * @param array|null $settings Plugin settings, or null when they cannot be read.
+         * @return string "redis" or "apcu".
+         */
+        public static function backend($settings = null) {
+            if (defined('ACEREDIS_BACKEND')) {
+                return strtolower((string) constant('ACEREDIS_BACKEND')) === 'apcu' ? 'apcu' : 'redis';
+            }
+            if (is_array($settings)) {
+                return (($settings['backend'] ?? 'redis') === 'apcu') ? 'apcu' : 'redis';
+            }
+            return @is_file(self::state_dir() . '/backend-apcu') ? 'apcu' : 'redis';
+        }
+
+        /** True when this PHP process can use APCu for the web store. */
+        public static function apcu_ready() {
+            return function_exists('apcu_fetch') && function_exists('apcu_enabled') && apcu_enabled()
+                && PHP_SAPI !== 'cli' && PHP_SAPI !== 'phpdbg';
+        }
+
+        /** True when APCu is installed and on for web requests (what Status and Site Health ask). */
+        public static function apcu_installed() {
+            return extension_loaded('apcu') && filter_var(ini_get('apc.enabled'), FILTER_VALIDATE_BOOLEAN);
+        }
+
+        /**
+         * @param string $prefix     From site_prefix().
+         * @param string $state_dir  Writable folder for the shared state file (wp-content/cache/aceredis).
+         * @param array  $config     max_value, max_total, reserve (0 to 0.5), shared_keys (regex), relay (bool, tests).
+         */
+        public function __construct($prefix, $state_dir, array $config = []) {
+            $this->prefix      = (string) $prefix;
+            $this->state_file  = rtrim((string) $state_dir, '/') . '/apcu-' . substr(md5($this->prefix), 0, 12) . '.json';
+            $this->max_value   = max(1024, (int) ($config['max_value'] ?? self::DEFAULT_MAX_VALUE));
+            $this->max_total   = max($this->max_value, (int) ($config['max_total'] ?? self::DEFAULT_MAX_TOTAL));
+            $this->reserve     = max(0.0, min(0.5, (float) ($config['reserve'] ?? self::DEFAULT_RESERVE)));
+            $this->shared_keys = (string) ($config['shared_keys'] ?? self::SHARED_KEYS);
+            $this->relay       = array_key_exists('relay', $config) ? (bool) $config['relay'] : !self::apcu_ready();
+            if (!$this->relay) {
+                $this->apply_state();
+            }
+        }
+
+        /** Whether this process writes changes to the state file instead of APCu. */
+        public function is_relay() {
+            return $this->relay;
+        }
+
+        // ------------------------------------------------------------ connection-shaped calls
+
+        public function connect(...$args) { return $this->isConnected(); }
+        public function pconnect(...$args) { return $this->isConnected(); }
+        public function auth($credentials) { return true; }
+        public function close() { return true; }
+
+        public function isConnected() {
+            if ($this->relay) { return is_dir(dirname($this->state_file)) || @mkdir(dirname($this->state_file), 0775, true); } // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Runs inside the object cache before WordPress loads, so WP_Filesystem is not available; the folder for the cross-process state file.
+            return function_exists('apcu_enabled') && apcu_enabled();
+        }
+
+        public function ping($message = null) {
+            if (!$this->isConnected()) { throw $this->fail('APCu is not available in this PHP process.'); }
+            return $message === null ? true : $message;
+        }
+
+        public function select($db) {
+            if ((int) $db !== 0) { throw $this->fail('APCu store: only database 0 exists.'); }
+            return true;
+        }
+
+        public function setOption($option, $value) { $this->options[(int) $option] = $value; return true; }
+        public function getOption($option) { return $this->options[(int) $option] ?? 0; }
+        public function getLastError() { return $this->last_error; }
+        public function clearLastError() { $this->last_error = null; return true; }
+
+        public function client(...$args) { throw $this->fail('APCu store: CLIENT is a Redis server command.'); }
+
+        // ------------------------------------------------------------ strings
+
+        public function get($key) {
+            if ($this->queue !== null) { return $this->enqueue(__FUNCTION__, func_get_args()); }
+            if ($this->is_shared($key)) { return $this->shared_get($key); }
+            $e = $this->entry($key);
+            if ($e === null || $e[1] !== 's') { return false; }
+            return $e[2];
+        }
+
+        /**
+         * @param string     $key
+         * @param mixed      $value
+         * @param mixed      $options Seconds, or ['nx'|'xx', 'ex' => s, 'px' => ms].
+         * @return bool
+         */
+        public function set($key, $value, $options = null) {
+            if ($this->queue !== null) { return $this->enqueue(__FUNCTION__, func_get_args()); }
+            $ttl = 0;
+            $nx = $xx = false;
+            if (is_numeric($options)) {
+                $ttl = (int) $options;
+            } elseif (is_array($options)) {
+                foreach ($options as $k => $v) {
+                    $flag = strtolower(is_int($k) ? (string) $v : (string) $k);
+                    if ($flag === 'nx') { $nx = true; }
+                    if ($flag === 'xx') { $xx = true; }
+                    if ($flag === 'ex') { $ttl = (int) $v; }
+                    if ($flag === 'px') { $ttl = (int) ceil(((int) $v) / 1000); }
+                }
+            }
+            if ($this->is_shared($key)) { return $this->shared_set($key, $this->scalar($value), $nx); }
+            if ($this->relay) {
+                // A conditional write cannot be judged here; the web copy is dropped either way.
+                $this->relay_op(['del', (string) $key]);
+                return !$xx;
+            }
+            return $this->locked($key, function () use ($key, $value, $ttl, $nx, $xx) {
+                $exists = $this->entry($key) !== null;
+                if (($nx && $exists) || ($xx && !$exists)) { return false; }
+                return $this->put($key, 's', $this->scalar($value), $ttl);
+            });
+        }
+
+        public function setex($key, $ttl, $value) {
+            if ($this->queue !== null) { return $this->enqueue(__FUNCTION__, func_get_args()); }
+            return $this->set($key, $value, ['ex' => max(1, (int) $ttl)]);
+        }
+
+        public function expire($key, $ttl) {
+            if ($this->queue !== null) { return $this->enqueue(__FUNCTION__, func_get_args()); }
+            if ($this->relay) { $this->relay_op(['del', (string) $key]); return true; }
+            return $this->locked($key, function () use ($key, $ttl) {
+                $e = $this->entry($key);
+                if ($e === null) { return false; }
+                if ((int) $ttl <= 0) { $this->remove([$key]); return true; }
+                return $this->put($key, $e[1], $e[2], (int) $ttl);
+            });
+        }
+
+        public function ttl($key) {
+            if ($this->queue !== null) { return $this->enqueue(__FUNCTION__, func_get_args()); }
+            $e = $this->entry($key, false);
+            if ($e === null) { return -2; }
+            return $e[0] === 0 ? -1 : max(0, $e[0] - time());
+        }
+
+        public function del(...$keys) {
+            if ($this->queue !== null) { return $this->enqueue(__FUNCTION__, func_get_args()); }
+            return $this->remove(self::flat($keys));
+        }
+
+        public function unlink(...$keys) {
+            if ($this->queue !== null) { return $this->enqueue(__FUNCTION__, func_get_args()); }
+            return $this->remove(self::flat($keys));
+        }
+
+        public function exists(...$keys) {
+            if ($this->queue !== null) { return $this->enqueue(__FUNCTION__, func_get_args()); }
+            $n = 0;
+            foreach (self::flat($keys) as $k) {
+                $n += $this->is_shared($k) ? ($this->shared_get($k) !== false ? 1 : 0) : ($this->entry($k, false) !== null ? 1 : 0);
+            }
+            return $n;
+        }
+
+        public function incr($key) { return $this->incrBy($key, 1); }
+        public function decr($key) { return $this->incrBy($key, -1); }
+        public function decrBy($key, $by) { return $this->incrBy($key, -(int) $by); }
+
+        public function incrBy($key, $by) {
+            if ($this->queue !== null) { return $this->enqueue('incrBy', [$key, $by]); }
+            if ($this->is_shared($key)) { return $this->shared_incr($key, (int) $by); }
+            if ($this->relay) {
+                $this->relay_op(['del', (string) $key]);
+                throw $this->fail('APCu store: WP-CLI and system cron cannot read the web server\'s counters; ' . $key . ' was dropped there instead.'); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- An exception message is never output; callers log it or show it escaped.
+            }
+            return $this->locked($key, function () use ($key, $by) {
+                $e = $this->entry($key);
+                $cur = $e === null ? '0' : $e[2];
+                if ($e !== null && ($e[1] !== 's' || !preg_match('/^-?\d+$/', (string) $cur))) {
+                    throw $this->fail('ERR value is not an integer or out of range');
+                }
+                $next = (int) $cur + (int) $by;
+                $this->put($key, 's', (string) $next, $e === null || $e[0] === 0 ? 0 : max(1, $e[0] - time()));
+                return $next;
+            });
+        }
+
+        public function strlen($key) {
+            if ($this->queue !== null) { return $this->enqueue(__FUNCTION__, func_get_args()); }
+            $v = $this->get($key);
+            return is_string($v) ? strlen($v) : 0;
+        }
+
+        public function mget(array $keys) {
+            if ($this->queue !== null) { return $this->enqueue(__FUNCTION__, func_get_args()); }
+            $out = [];
+            foreach (array_values($keys) as $k) { $out[] = $this->get($k); }
+            return $out;
+        }
+
+        // ------------------------------------------------------------ sets, sorted sets, hashes
+
+        public function sAdd($key, ...$members) {
+            if ($this->queue !== null) { return $this->enqueue(__FUNCTION__, func_get_args()); }
+            $members = self::flat($members);
+            if ($this->relay) { $this->relay_op(['del', (string) $key]); return count($members); }
+            return $this->collection($key, 'set', function (array $set) use ($members) {
+                $added = 0;
+                foreach ($members as $m) {
+                    if (!isset($set[(string) $m])) { $set[(string) $m] = true; $added++; }
+                }
+                return [$set, $added];
+            });
+        }
+
+        public function sMembers($key) {
+            if ($this->queue !== null) { return $this->enqueue(__FUNCTION__, func_get_args()); }
+            $e = $this->entry($key);
+            return ($e !== null && $e[1] === 'set') ? array_map('strval', array_keys($e[2])) : [];
+        }
+
+        public function sCard($key) {
+            $e = $this->entry($key);
+            return ($e !== null && $e[1] === 'set') ? count($e[2]) : 0;
+        }
+
+        public function sPop($key, $count = null) {
+            if ($this->relay) { return $count === null ? false : []; }
+            return $this->collection($key, 'set', function (array $set) use ($count) {
+                $n = $count === null ? 1 : max(0, (int) $count);
+                $taken = array_slice(array_map('strval', array_keys($set)), 0, $n);
+                foreach ($taken as $m) { unset($set[$m]); }
+                return [$set, $count === null ? ($taken[0] ?? false) : $taken];
+            });
+        }
+
+        public function hGetAll($key) {
+            if ($this->queue !== null) { return $this->enqueue(__FUNCTION__, func_get_args()); }
+            $e = $this->entry($key);
+            return ($e !== null && $e[1] === 'hash') ? array_map('strval', $e[2]) : [];
+        }
+
+        public function hIncrBy($key, $field, $by) {
+            if ($this->queue !== null) { return $this->enqueue(__FUNCTION__, func_get_args()); }
+            if ($this->relay) { $this->relay_op(['del', (string) $key]); return (int) $by; }
+            return $this->collection($key, 'hash', function (array $hash) use ($field, $by) {
+                $hash[(string) $field] = (int) ($hash[(string) $field] ?? 0) + (int) $by;
+                return [$hash, $hash[(string) $field]];
+            });
+        }
+
+        public function zRange($key, $start, $stop) {
+            $e = $this->entry($key);
+            if ($e === null || $e[1] !== 'zset') { return []; }
+            $z = $e[2];
+            asort($z, SORT_NUMERIC);
+            $members = array_map('strval', array_keys($z));
+            $n = count($members);
+            $start = (int) $start < 0 ? max(0, $n + (int) $start) : (int) $start;
+            $stop = (int) $stop < 0 ? $n + (int) $stop : min($n - 1, (int) $stop);
+            return $stop < $start ? [] : array_slice($members, $start, $stop - $start + 1);
+        }
+
+        /**
+         * The page path index script (includes/class-page-path-index.php) without Lua: drop
+         * members whose expiry has passed, refuse a new member when the set is full, keep the
+         * later expiry, and make the key live as long as its longest member.
+         *
+         * @return int 1 when registered, 0 when the set is full.
+         */
+        public function aceredis_path_register($key, $member, $ttl, $limit) {
+            if ($this->relay) { $this->relay_op(['del', (string) $key]); return 1; }
+            return $this->locked($key, function () use ($key, $member, $ttl, $limit) {
+                $now = time();
+                $e = $this->entry($key);
+                $z = ($e !== null && $e[1] === 'zset') ? $e[2] : [];
+                foreach ($z as $m => $score) { if ($score <= $now) { unset($z[$m]); } }
+                $previous = $z[(string) $member] ?? null;
+                if ($previous === null && count($z) >= (int) $limit) { return 0; }
+                $expires = max((int) $previous, $now + (int) $ttl);
+                $z[(string) $member] = $expires;
+                $key_ttl = max($e !== null && $e[0] > 0 ? $e[0] - $now : 0, $expires - $now);
+                return $this->put($key, 'zset', $z, $key_ttl) ? 1 : 0;
+            });
+        }
+
+        // ------------------------------------------------------------ raw commands
+
+        public function rawCommand($verb, ...$args) {
+            if ($this->queue !== null) { return $this->enqueue(__FUNCTION__, func_get_args()); }
+            $upper = strtoupper((string) $verb);
+            switch ($upper) {
+                case 'GET':    return $this->get($args[0] ?? '');
+                case 'SET':    return $this->raw_set($args);
+                case 'SETEX':  return $this->setex($args[0], $args[1], $args[2]);
+                case 'DEL':    return $this->del(...$args);
+                case 'UNLINK': return $this->unlink(...$args);
+                case 'EXISTS': return $this->exists(...$args);
+                case 'EXPIRE': return $this->expire($args[0], $args[1]) ? 1 : 0;
+                case 'TTL':    return $this->ttl($args[0]);
+                case 'INCR':   return $this->incrBy($args[0], 1);
+                case 'INCRBY': return $this->incrBy($args[0], $args[1]);
+                case 'DECRBY': return $this->incrBy($args[0], -(int) $args[1]);
+                case 'MGET':   return $this->mget($args);
+                case 'SADD':   return $this->sAdd(...$args);
+                case 'SMEMBERS': return $this->sMembers($args[0]);
+                case 'SCARD':  return $this->sCard($args[0]);
+                case 'SPOP':   return $this->sPop($args[0], $args[1] ?? null);
+                case 'ZRANGE': return $this->zRange($args[0], $args[1], $args[2]);
+                case 'PING':   return $this->ping() ? 'PONG' : false;
+                case 'SELECT': return $this->select($args[0] ?? 0);
+                case 'DBSIZE': return $this->dbSize();
+                case 'FLUSHDB': return $this->flushDb();
+                case 'INFO':   return $this->info();
+                case 'MEMORY':
+                    $sub = strtoupper((string) ($args[0] ?? ''));
+                    if ($sub === 'USAGE') {
+                        $e = $this->entry($args[1] ?? '', false);
+                        return $e === null ? false : strlen(serialize($e[2])) + 64;
+                    }
+                    if ($sub === 'STATS') { return $this->info(); }
+                    break;
+            }
+            throw $this->fail('APCu store: ' . $upper . ' is not available without Redis.'); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- An exception message is never output; callers log it or show it escaped.
+        }
+
+        /** rawCommand('SET', key, value, ['NX'|'XX'], ['EX', s]) */
+        protected function raw_set(array $args) {
+            $opts = [];
+            for ($i = 2, $n = count($args); $i < $n; $i++) {
+                $flag = strtolower((string) $args[$i]);
+                if ($flag === 'ex' || $flag === 'px') { $opts[$flag] = $args[++$i] ?? 0; } else { $opts[] = $flag; }
+            }
+            return $this->set($args[0], $args[1], $opts) ? true : false;
+        }
+
+        // ------------------------------------------------------------ pipelines
+
+        public function pipeline() { $this->queue = []; return $this; }
+        public function multi($mode = null) { $this->queue = []; return $this; }
+        public function discard() { $this->queue = null; return true; }
+
+        public function exec() {
+            $queue = (array) $this->queue;
+            $this->queue = null;
+            $out = [];
+            foreach ($queue as $call) {
+                try {
+                    $out[] = $this->{$call[0]}(...$call[1]);
+                } catch (\RuntimeException $e) {
+                    $out[] = false;
+                }
+            }
+            return $out;
+        }
+
+        // ------------------------------------------------------------ keyspace
+
+        /**
+         * SCAN over this site's keys only. Same contract as phpredis: $it null to start, keys
+         * per call, $it 0 after the last batch, false once finished.
+         */
+        public function scan(&$it, $pattern = null, $count = 0) {
+            if ($it === 0) { return false; }
+            if ($this->relay) {
+                // Nothing to list here, and most scans only count. One stand-in key carries the
+                // pattern: deleting it (scan, then delete, as every purge does) queues the
+                // pattern for the web workers; a scan that only counts deletes nothing.
+                $it = 0;
+                return $pattern === null ? [] : [self::PATTERN_KEY . $pattern];
+            }
+            if ($it === null) {
+                $this->scans[++$this->scan_seq] = $this->site_keys($pattern);
+                $it = $this->scan_seq;
+                $this->scans[$it . ':pos'] = [0];
+            }
+            $keys = $this->scans[$it] ?? [];
+            $pos = $this->scans[$it . ':pos'][0] ?? 0;
+            $batch = array_slice($keys, $pos, max(10, (int) $count ?: 10));
+            $pos += count($batch);
+            if ($pos >= count($keys)) {
+                unset($this->scans[$it], $this->scans[$it . ':pos']);
+                $it = 0;
+            } else {
+                $this->scans[$it . ':pos'] = [$pos];
+            }
+            return $batch;
+        }
+
+        public function dbSize() {
+            return $this->relay ? 0 : count($this->site_keys(null));
+        }
+
+        public function flushDb($async = null) {
+            if ($this->relay) { $this->relay_op(['flush']); return true; }
+            $this->delete_matching('/^' . preg_quote($this->prefix, '/') . '/');
+            $this->room = null;
+            return true;
+        }
+
+        /** Shaped like phpredis info() for the fields Status and the health panel read. */
+        public function info($section = null) {
+            $version = phpversion('apcu') ?: '';
+            $base = [
+                'redis_version'      => self::VERSION_LABEL . ' ' . $version,
+                'redis_mode'         => 'apcu',
+                'server_type'        => 'apcu',
+                'connected_clients'  => 'N/A',
+                'aof_enabled'        => 0,
+                'rdb_last_save_time' => 0,
+            ];
+            if ($this->relay) {
+                return $base + ['apcu_relay' => 1, 'used_memory' => 0, 'used_memory_human' => '0B', 'maxmemory' => 0, 'keyspace_hits' => 0, 'keyspace_misses' => 0, 'uptime_in_seconds' => 0, 'db0' => 'keys=0,expires=0'];
+            }
+            $cache = apcu_cache_info(true);
+            $sma = apcu_sma_info(true);
+            $total = (int) ($sma['num_seg'] ?? 1) * (int) ($sma['seg_size'] ?? 0);
+            $site_bytes = 0;
+            $keys = 0;
+            $expires = 0;
+            foreach (new \APCUIterator('/^' . preg_quote($this->prefix, '/') . '/', APC_ITER_MEM_SIZE | APC_ITER_TTL) as $item) {
+                if (strpos((string) ($item['key'] ?? ''), $this->prefix . '__') === 0) { continue; }
+                $site_bytes += (int) ($item['mem_size'] ?? 0);
+                $keys++;
+                if (!empty($item['ttl'])) { $expires++; }
+            }
+            return $base + [
+                'used_memory'          => $site_bytes,
+                'used_memory_human'    => self::human($site_bytes),
+                'used_memory_rss'      => $total - (int) ($sma['avail_mem'] ?? 0),
+                'used_memory_dataset'  => $site_bytes,
+                'maxmemory'            => $total,
+                'maxmemory_human'      => self::human($total),
+                'apcu_available'       => (int) ($sma['avail_mem'] ?? 0),
+                'apcu_entries'         => (int) ($cache['num_entries'] ?? 0),
+                'apcu_expunges'        => (int) ($cache['expunges'] ?? 0),
+                'keyspace_hits'        => (int) ($cache['num_hits'] ?? 0),
+                'keyspace_misses'      => (int) ($cache['num_misses'] ?? 0),
+                'uptime_in_seconds'    => max(0, time() - (int) ($cache['start_time'] ?? time())),
+                'instantaneous_ops_per_sec' => 0,
+                'db0'                  => 'keys=' . $keys . ',expires=' . $expires,
+            ];
+        }
+
+        /** CONFIG GET for the two names the health check reads; everything else is empty. */
+        public function config($operation, $name = null, $value = null) {
+            if (strtoupper((string) $operation) !== 'GET') { throw $this->fail('APCu store: CONFIG ' . $operation . ' is not available; APCu is set in php.ini.'); } // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- An exception message is never output; callers log it or show it escaped.
+            $info = $this->info();
+            $map = ['maxmemory' => (string) ($info['maxmemory'] ?? 0), 'maxmemory-policy' => 'apcu-expunge'];
+            return isset($map[$name]) ? [$name => $map[$name]] : [];
+        }
+
+        /** Writes refused for want of room since APCu last started (all requests). */
+        public function refused_writes() {
+            if ($this->relay) { return 0; }
+            $n = apcu_fetch($this->prefix . '__refused', $ok);
+            return $ok ? (int) $n : 0;
+        }
+
+        /** @return array<string,int> Counters for this request. */
+        public function stats() {
+            return $this->stats + ['relay' => $this->relay ? 1 : 0];
+        }
+
+        // ------------------------------------------------------------ internals
+
+        /** [expires (0 = never), type, value] or null; drops an entry found expired. */
+        protected function entry($key, $count = true) {
+            if ($this->relay) { if ($count) { $this->stats['misses']++; } return null; }
+            $e = apcu_fetch($this->prefix . $key, $ok);
+            if (!$ok || !is_array($e) || count($e) !== 3) {
+                if ($count) { $this->stats['misses']++; }
+                return null;
+            }
+            if ($e[0] !== 0 && $e[0] <= time()) {
+                apcu_delete($this->prefix . $key);
+                if ($count) { $this->stats['misses']++; }
+                return null;
+            }
+            if ($count) { $this->stats['hits']++; }
+            return $e;
+        }
+
+        protected function put($key, $type, $value, $ttl) {
+            $bytes = is_string($value) ? strlen($value) : strlen(serialize($value));
+            if ($bytes > $this->max_value) {
+                $this->stats['refused_large']++;
+                $this->last_error = 'APCu store: value of ' . $bytes . ' bytes is over the ' . $this->max_value . ' byte limit.';
+                return false;
+            }
+            if ($this->written > $this->slice) {
+                $this->room = null;
+                $this->written = 0;
+            }
+            if (!$this->has_room()) {
+                $this->stats['refused_full']++;
+                if (apcu_inc($this->prefix . '__refused') === false) { apcu_add($this->prefix . '__refused', 1); }
+                $this->last_error = 'APCu store: APCu is nearly full, so the write was refused.';
+                return false;
+            }
+            $ttl = max(0, (int) $ttl);
+            $ok = apcu_store($this->prefix . $key, [$ttl ? time() + $ttl : 0, $type, $value], $ttl);
+            if ($ok) {
+                $this->stats['writes']++;
+                $this->written += $bytes;
+                // Site total, counted as writes happen and measured afresh every 30 seconds.
+                if (apcu_inc($this->prefix . '__bytes', $bytes) === false) { $this->room = null; }
+            } else { $this->last_error = 'APCu store: APCu refused the write (out of memory).'; }
+            return $ok;
+        }
+
+        /** Free memory above the reserve, and this site under its own total. Once per request. */
+        protected function has_room() {
+            if ($this->room !== null) { return $this->room; }
+            $sma = apcu_sma_info(true);
+            $total = (int) ($sma['num_seg'] ?? 1) * (int) ($sma['seg_size'] ?? 0);
+            $free = (int) ($sma['avail_mem'] ?? 0);
+            $room = $total > 0 && $free > $total * $this->reserve;
+            $this->slice = max(65536, min(1048576, (int) ($total * $this->reserve / 4), intdiv($this->max_total, 16)));
+            if ($room) {
+                $used = apcu_fetch($this->prefix . '__bytes', $ok);
+                if (!$ok) {
+                    $used = 0;
+                    foreach (new \APCUIterator('/^' . preg_quote($this->prefix, '/') . '/', APC_ITER_MEM_SIZE) as $item) { $used += (int) $item['mem_size']; }
+                    apcu_store($this->prefix . '__bytes', $used, 30);
+                }
+                $room = (int) $used < $this->max_total;
+            }
+            return $this->room = $room;
+        }
+
+        protected function remove(array $keys) {
+            $n = 0;
+            foreach ($keys as $k) {
+                if ($this->is_shared($k)) { $n += $this->shared_set($k, null, false) ? 1 : 0; continue; }
+                if ($this->relay) {
+                    $k = (string) $k;
+                    $this->relay_op(strpos($k, self::PATTERN_KEY) === 0 ? ['delp', substr($k, strlen(self::PATTERN_KEY))] : ['del', $k]);
+                    $n++;
+                    continue;
+                }
+                $n += apcu_delete($this->prefix . $k) ? 1 : 0;
+            }
+            return $n;
+        }
+
+        /** Read-modify-write of a set or hash under the key's lock. */
+        protected function collection($key, $type, callable $change) {
+            return $this->locked($key, function () use ($key, $type, $change) {
+                $e = $this->entry($key);
+                if ($e !== null && $e[1] !== $type) { throw $this->fail('WRONGTYPE Operation against a key holding the wrong kind of value'); }
+                list($value, $result) = $change($e === null ? [] : $e[2]);
+                $ttl = ($e === null || $e[0] === 0) ? 0 : max(1, $e[0] - time());
+                if (empty($value)) { apcu_delete($this->prefix . $key); } else { $this->put($key, $type, $value, $ttl); }
+                return $result;
+            });
+        }
+
+        /** A short per-key lock across workers (apcu_add is atomic). */
+        protected function locked($key, callable $fn) {
+            $lock = $this->prefix . '__lock:' . $key;
+            for ($i = 0; $i < 400 && !apcu_add($lock, 1, 2); $i++) { usleep(50); }
+            try {
+                return $fn();
+            } finally {
+                apcu_delete($lock);
+            }
+        }
+
+        /** Keys of this site (without the prefix) matching a Redis glob pattern. */
+        protected function site_keys($pattern) {
+            $out = [];
+            $len = strlen($this->prefix);
+            foreach (new \APCUIterator('/^' . preg_quote($this->prefix, '/') . '/', APC_ITER_KEY) as $item) {
+                $k = substr((string) $item['key'], $len);
+                if (strpos($k, '__') === 0) { continue; }
+                if ($pattern === null || fnmatch((string) $pattern, $k)) { $out[] = $k; }
+            }
+            return $out;
+        }
+
+        protected function delete_matching($regex) {
+            apcu_delete(new \APCUIterator($regex, APC_ITER_KEY));
+        }
+
+        protected function scalar($value) {
+            if (!empty($this->options[self::OPT_SERIALIZER])) { return $value; }
+            if (is_bool($value)) { return $value ? '1' : ''; }
+            return is_scalar($value) || $value === null ? (string) $value : (is_array($value) ? 'Array' : 'Object');
+        }
+
+        protected function enqueue($method, array $args) {
+            $this->queue[] = [$method, $args];
+            return $this;
+        }
+
+        protected function fail($message) {
+            $this->last_error = $message;
+            return new \RuntimeException($message);
+        }
+
+        protected static function flat(array $keys) {
+            $out = [];
+            foreach ($keys as $k) {
+                foreach ((array) $k as $one) { $out[] = (string) $one; }
+            }
+            return $out;
+        }
+
+        protected static function human($bytes) {
+            $units = ['B', 'K', 'M', 'G'];
+            $i = 0;
+            $bytes = (float) $bytes;
+            while ($bytes >= 1024 && $i < 3) { $bytes /= 1024; $i++; }
+            return round($bytes, 2) . $units[$i];
+        }
+
+        // ------------------------------------------------------------ shared state file
+
+        protected function is_shared($key) {
+            return $this->shared_keys !== '' && preg_match($this->shared_keys, (string) $key) === 1;
+        }
+
+        /**
+         * The state file: {"seq":n, "flush":n, "ops":[[seq,"del",key]|[seq,"delp",pattern]], "vals":{key:value}}.
+         * Read at most once per request unless this process changed it.
+         */
+        protected function state() {
+            if ($this->state !== null) { return $this->state; }
+            $raw = is_readable($this->state_file) ? file_get_contents($this->state_file) : false; // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Runs inside the object cache before WordPress loads; a small local file.
+            $data = is_string($raw) ? json_decode($raw, true) : null;
+            if (!is_array($data)) { $data = []; }
+            return $this->state = $data + ['seq' => 0, 'flush' => 0, 'ops' => [], 'vals' => []];
+        }
+
+        /** Change the state file under an exclusive lock, then rename into place. */
+        protected function change_state(callable $change) {
+            $dir = dirname($this->state_file);
+            if (!is_dir($dir) && !@mkdir($dir, 0775, true)) { // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- See isConnected(): no WP_Filesystem inside a drop-in.
+                throw $this->fail('APCu store: cannot create ' . $dir . ' for cross-process changes.'); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- An exception message is never output; callers log it or show it escaped.
+            }
+            $lock = @fopen($this->state_file . '.lock', 'c'); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- A lock file beside the state file; WP_Filesystem is not loaded in a drop-in.
+            if (!$lock || !flock($lock, LOCK_EX)) {
+                throw $this->fail('APCu store: cannot lock ' . $this->state_file . '.lock.'); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- An exception message is never output; callers log it or show it escaped.
+            }
+            try {
+                $this->state = null;
+                $state = $change($this->state());
+                $tmp = $this->state_file . '.' . getmypid() . '.tmp';
+                if (@file_put_contents($tmp, json_encode($state)) === false || !@rename($tmp, $this->state_file)) { // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents, WordPress.WP.AlternativeFunctions.rename_rename -- No WP_Filesystem inside a drop-in; write then rename so readers never see half a file.
+                    @unlink($tmp); // phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up the temporary file.
+                    throw $this->fail('APCu store: cannot write ' . $this->state_file . '; check that the web server and WP-CLI users can both write there.');
+                }
+                @chmod($this->state_file, 0664); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Group-writable so web and CLI users in one group can both update it.
+                return $this->state = $state;
+            } finally {
+                flock($lock, LOCK_UN);
+                fclose($lock); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- See above.
+            }
+        }
+
+        /**
+         * Queue a change for the web workers (relay processes only). Changes are buffered and
+         * written in one go every 200 changes, every second, and when the process ends, so a
+         * long WP-CLI import does not rewrite the file for every key.
+         */
+        protected function relay_op(array $op) {
+            $this->stats['relayed']++;
+            if ($op[0] === 'flush') {
+                $this->pending = [['flush']];
+            } else {
+                $this->pending[implode("\0", $op)] = $op;
+            }
+            if ($this->pending_since === 0.0) {
+                $this->pending_since = microtime(true);
+                if (!$this->shutdown_hooked) {
+                    $this->shutdown_hooked = true;
+                    register_shutdown_function(function () {
+                        try { $this->flush_relay(); } catch (\Throwable $e) { $this->last_error = $e->getMessage(); }
+                    });
+                }
+            }
+            // A flush is written at once, so a command that flushes learns straight away if it failed.
+            if ($op[0] === 'flush' || count($this->pending) >= 200 || microtime(true) - $this->pending_since >= 1.0) {
+                $this->flush_relay();
+            }
+        }
+
+        /** Write buffered relay changes to the state file. */
+        public function flush_relay() {
+            if (!$this->pending) { return; }
+            $ops = array_values($this->pending);
+            $this->pending = [];
+            $this->pending_since = 0.0;
+            $this->change_state(function (array $s) use ($ops) {
+                foreach ($ops as $op) {
+                    $s['seq']++;
+                    if ($op[0] === 'flush' || count($s['ops']) >= self::STATE_MAX_OPS) {
+                        $s['flush'] = $s['seq'];
+                        $s['ops'] = [];
+                    } else {
+                        $s['ops'][] = array_merge([$s['seq']], $op);
+                    }
+                }
+                return $s;
+            });
+        }
+
+        public function __destruct() {
+            try { $this->flush_relay(); } catch (\Throwable $e) { $this->last_error = $e->getMessage(); }
+        }
+
+        /**
+         * Web side: apply what relay processes queued since this pool last looked. One stat()
+         * per request when nothing changed (APCu remembers the file's inode, size and mtime).
+         */
+        protected function apply_state() {
+            clearstatcache(true, $this->state_file);
+            $st = @stat($this->state_file);
+            $sig = $st ? $st['ino'] . ':' . $st['size'] . ':' . $st['mtime'] : 'none';
+            $seen_sig = apcu_fetch($this->prefix . '__sig', $ok);
+            if ($ok && $seen_sig === $sig) {
+                // Nothing new: the shared values come from APCu, not the file.
+                $vals = apcu_fetch($this->prefix . '__vals', $have);
+                if ($have && is_array($vals)) {
+                    $this->state = ['seq' => 0, 'flush' => 0, 'ops' => [], 'vals' => $vals];
+                    return;
+                }
+            }
+            $s = $this->state();
+            $seen = apcu_fetch($this->prefix . '__seen', $known);
+            if (!$known) {
+                // Empty APCu (restart, first use): nothing older than the file can be held.
+                apcu_store($this->prefix . '__seen', (int) $s['seq']);
+                apcu_store($this->prefix . '__vals', $s['vals']);
+                apcu_store($this->prefix . '__sig', $sig);
+                return;
+            }
+            if (!apcu_add($this->prefix . '__applying', 1, 5)) { return; }
+            try {
+                // A state file older than what this pool has seen was removed and started again
+                // (plugin deactivated, folder cleared): nothing held here can be trusted.
+                if ((int) $s['flush'] > (int) $seen || (int) $s['seq'] < (int) $seen) {
+                    $this->delete_matching('/^' . preg_quote($this->prefix, '/') . '(?!__)/');
+                    $this->stats['applied']++;
+                } else {
+                    foreach ($s['ops'] as $op) {
+                        if ((int) $op[0] <= (int) $seen) { continue; }
+                        if ($op[1] === 'del') { apcu_delete($this->prefix . $op[2]); }
+                        if ($op[1] === 'delp') { foreach ($this->site_keys($op[2]) as $k) { apcu_delete($this->prefix . $k); } }
+                        $this->stats['applied']++;
+                    }
+                }
+                apcu_store($this->prefix . '__seen', (int) $s['seq']);
+                apcu_store($this->prefix . '__vals', $s['vals']);
+                apcu_store($this->prefix . '__sig', $sig);
+            } finally {
+                apcu_delete($this->prefix . '__applying');
+            }
+        }
+
+        protected function shared_get($key) {
+            $vals = $this->state()['vals'];
+            return array_key_exists((string) $key, $vals) ? (string) $vals[(string) $key] : false;
+        }
+
+        protected function shared_set($key, $value, $nx) {
+            // Republishing the same value (the page key inputs, on every page build) changes nothing.
+            $vals = $this->state()['vals'];
+            if ($value !== null && array_key_exists((string) $key, $vals)) {
+                if ($nx) { return false; }
+                if ((string) $vals[(string) $key] === (string) $value) { return true; }
+            }
+            $done = false;
+            $this->change_state(function (array $s) use ($key, $value, $nx, &$done) {
+                if ($nx && array_key_exists((string) $key, $s['vals'])) { return $s; }
+                if ($value === null) { unset($s['vals'][(string) $key]); } else { $s['vals'][(string) $key] = (string) $value; }
+                $done = true;
+                return $s;
+            });
+            if (!$this->relay) { apcu_store($this->prefix . '__vals', $this->state['vals']); }
+            return $done;
+        }
+
+        protected function shared_incr($key, $by) {
+            $next = 0;
+            $this->change_state(function (array $s) use ($key, $by, &$next) {
+                $cur = $s['vals'][(string) $key] ?? '0';
+                if (!preg_match('/^-?\d+$/', (string) $cur)) { throw $this->fail('ERR value is not an integer or out of range'); }
+                $next = (int) $cur + $by;
+                $s['vals'][(string) $key] = (string) $next;
+                return $s;
+            });
+            if (!$this->relay) { apcu_store($this->prefix . '__vals', $this->state['vals']); }
+            return $next;
+        }
+        // aceredis-apcu-store:end
+    }
+}
+
 // Everything below runs inside a function so that none of its variables are left in the global scope.
 (static function () {
     $method = strtoupper($_SERVER['REQUEST_METHOD'] ?? 'GET'); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Runs before WordPress loads its sanitising functions; only compared against fixed values.
@@ -290,7 +1900,10 @@ if (!function_exists('aceredis_sentinel_primary')) {
         if (defined('ACEREDIS_PAGE_DB')) { $redis_db = (int) ACEREDIS_PAGE_DB; }
     }
 
-    if (!class_exists('Redis')) {
+    // APCu as the back end: ACEREDIS_BACKEND, else the marker file the plugin keeps while APCu
+    // is chosen on the settings screen (this file cannot read settings). Needs no phpredis.
+    $apcu_backend = AceRedisApcuStore::backend() === 'apcu';
+    if (!$apcu_backend && !class_exists('Redis')) {
         $aceredis_bypass('redis_unavailable');
         return;
     }
@@ -317,7 +1930,21 @@ if (!function_exists('aceredis_sentinel_primary')) {
     // Behind Sentinel the sentinels name the primary. Constants only: this file runs before
     // WordPress can read the plugin's settings. Not combined with ACEREDIS_PAGE_HOST, which
     // points the page cache at a server of its own.
-    if (defined('ACEREDIS_SENTINELS') && defined('ACEREDIS_SENTINEL_SERVICE') && !(defined('ACEREDIS_PAGE_HOST') && ACEREDIS_PAGE_HOST !== '')) {
+    // Redis Cluster takes precedence over Sentinel (see the aceredis-cluster-connect block).
+    // aceredis-apcu-connect:start
+    // APCu takes precedence over Cluster, Sentinel and the single host. Chosen, never a fallback.
+    $apcu_redis = null;
+    if ($apcu_backend) {
+        $apcu_redis = AceRedisApcuStore::for_install();
+        if (!$apcu_redis->isConnected()) {
+            $emit('MISS no-connection');
+            $aceredis_bypass('redis_unavailable');
+            return;
+        }
+    }
+    // aceredis-apcu-connect:end
+
+    if (!$apcu_redis && defined('ACEREDIS_SENTINELS') && defined('ACEREDIS_SENTINEL_SERVICE') && !(defined('ACEREDIS_PAGE_HOST') && ACEREDIS_PAGE_HOST !== '') && !(defined('ACEREDIS_CLUSTER_NODES') && AceRedisClusterAdapter::parse(ACEREDIS_CLUSTER_NODES))) {
         $sentinel_list = aceredis_sentinel_list(ACEREDIS_SENTINELS);
         $sentinel_service = is_scalar(ACEREDIS_SENTINEL_SERVICE) ? (string) preg_replace('/[^A-Za-z0-9._-]+/', '', (string) ACEREDIS_SENTINEL_SERVICE) : '';
         if ($sentinel_list && $sentinel_service !== '') {
@@ -333,13 +1960,36 @@ if (!function_exists('aceredis_sentinel_primary')) {
         }
     }
 
+    // aceredis-cluster-connect:start
+    // Redis Cluster: seed nodes from ACEREDIS_CLUSTER_NODES (constants only, as above). They take
+    // precedence over Sentinel and the single host, but not over ACEREDIS_PAGE_HOST. A cluster
+    // with a primary that does not answer counts as down.
+    $cluster_redis = null;
+    $cluster_seeds = (!$apcu_redis && defined('ACEREDIS_CLUSTER_NODES') && !(defined('ACEREDIS_PAGE_HOST') && ACEREDIS_PAGE_HOST !== '')) ? AceRedisClusterAdapter::parse(ACEREDIS_CLUSTER_NODES) : [];
+    if ($cluster_seeds) {
+        try {
+            $cluster_redis = AceRedisClusterAdapter::open($cluster_seeds, ['timeout' => $redis_timeout, 'read_timeout' => $redis_timeout, 'password' => (string) $redis_pass, 'username' => $redis_user, 'tls' => defined('ACEREDIS_USE_TLS') && ACEREDIS_USE_TLS]);
+            if ($cluster_redis && !$cluster_redis->ping()) {
+                $cluster_redis = null;
+            }
+        } catch (Throwable $e) {
+            $cluster_redis = null;
+        }
+        if (!$cluster_redis) {
+            $emit('MISS no-connection');
+            $aceredis_bypass('redis_unavailable');
+            return;
+        }
+    }
+    // aceredis-cluster-connect:end
+
     try {
-        $redis = new Redis();
+        $redis = $cluster_redis ? $cluster_redis : ($apcu_redis ? $apcu_redis : new Redis());
         // Mirror the object cache's connect order: unix socket first, then TCP. A TCP-only connect can land
         // on a different/empty endpoint than where the plugin writes (the object cache prefers the socket),
         // which is why every reconstructed key missed. ($redis_socket defaults to /var/run/redis/redis.sock.)
-        $connected = false;
-        if ($redis_socket !== '' && @is_readable($redis_socket)) {
+        $connected = (bool) ($cluster_redis || $apcu_redis);
+        if (!$connected && $redis_socket !== '' && @is_readable($redis_socket)) {
             $connected = @$redis->connect($redis_socket, 0, $redis_timeout);
         }
         if (!$connected) {
@@ -356,7 +2006,7 @@ if (!function_exists('aceredis_sentinel_primary')) {
         } elseif ($redis_pass !== '') {
             @$redis->auth($redis_pass);
         }
-        if ($redis_db > 0) {
+        if ($redis_db > 0 && !$apcu_redis) {
             @$redis->select($redis_db);
         }
 
@@ -584,7 +2234,7 @@ if (!function_exists('aceredis_sentinel_primary')) {
             $values = [];
             if ($keys) {
                 try {
-                    $pipe = $redis->multi(Redis::PIPELINE);
+                    $pipe = $redis->multi(class_exists('Redis', false) ? Redis::PIPELINE : AceRedisApcuStore::PIPELINE);
                     foreach ($keys as $key) {
                         $pipe->get($key);
                     }

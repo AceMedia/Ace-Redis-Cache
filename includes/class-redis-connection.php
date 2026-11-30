@@ -25,6 +25,9 @@ if (!class_exists(__NAMESPACE__ . '\\ConnectionSettings', false)) {
 if (!class_exists(__NAMESPACE__ . '\\Sentinel', false)) {
     require_once __DIR__ . '/class-sentinel.php';
 }
+if (!class_exists(__NAMESPACE__ . '\\ClusterAdapter', false)) {
+    require_once __DIR__ . '/class-cluster-adapter.php';
+}
 
 class RedisConnection {
     
@@ -71,6 +74,12 @@ class RedisConnection {
         // instances.
         global $aceredis_page_connection;
 
+        // APCu chosen as the back end (setting or ACEREDIS_BACKEND): it takes precedence over
+        // Cluster, Sentinel and the single host, and needs no Redis extension.
+        if (self::apcu_chosen((array) $this->settings)) {
+            return $this->connect_apcu($force_reconnect);
+        }
+
         // Without the PHP Redis extension there is nothing to connect with. Answer "no connection",
         // the same as an unreachable server, so every caller falls back to an uncached request.
         if (!class_exists('\\Redis', false)) {
@@ -85,7 +94,7 @@ class RedisConnection {
             return null;
         }
 
-        if (!$force_reconnect && $aceredis_page_connection instanceof \Redis) {
+        if (!$force_reconnect && (class_exists('\\Redis', false) && $aceredis_page_connection instanceof \Redis || $aceredis_page_connection instanceof ClusterAdapter)) {
             $this->redis = $aceredis_page_connection;
             return $this->redis;
         }
@@ -99,6 +108,11 @@ class RedisConnection {
         }
         
         if (!$this->redis || $force_reconnect) {
+            // Redis Cluster: seed nodes take precedence over Sentinel and the single host.
+            $cluster_seeds = ClusterAdapter::seeds((array) $this->settings);
+            if ($cluster_seeds) {
+                return $this->connect_cluster($cluster_seeds);
+            }
             try {
                 $this->redis = new \Redis();
                 
@@ -311,6 +325,135 @@ class RedisConnection {
     }
 
     /**
+     * Options for ClusterAdapter::open() from the plugin settings: the same timeouts, password,
+     * username and TLS as a single server.
+     *
+     * @param array $settings Plugin settings.
+     * @param float $timeout  Connect and read timeout in seconds.
+     * @return array
+     */
+    public static function cluster_options(
+        #[\SensitiveParameter]
+        array $settings,
+        $timeout = 0.5
+    ) {
+        $target = ConnectionSettings::effective($settings);
+        return [
+            'timeout'      => (float) $timeout,
+            'read_timeout' => (float) $timeout,
+            'password'     => (string) ($settings['password'] ?? ''),
+            'username'     => (string) $target['username'],
+            'tls'          => !empty($settings['enable_tls']),
+            'tls_context'  => ['verify_peer' => false, 'verify_peer_name' => false],
+        ];
+    }
+
+    /** APCu chosen as the back end (false when the plugin's loader is not there to ask). */
+    private static function apcu_chosen(array $settings) {
+        return class_exists(__NAMESPACE__ . '\\Backend') && Backend::is_apcu($settings);
+    }
+
+    /**
+     * The page cache store on APCu. Never chosen because Redis is down: only when APCu is the
+     * chosen back end. Page values are plain strings, so no serializer is set.
+     *
+     * @return ApcuStore|null
+     */
+    private function connect_apcu($force_reconnect = false) {
+        global $aceredis_page_connection;
+        if (!$force_reconnect && $aceredis_page_connection instanceof ApcuStore) {
+            return $this->redis = $aceredis_page_connection;
+        }
+        $store = ApcuStore::for_install();
+        if (!$store->isConnected()) {
+            $this->unavailable = true;
+            $this->redis = null;
+            return null;
+        }
+        $this->redis = $store;
+        $aceredis_page_connection = $store;
+        $this->unavailable = false;
+        $this->connect_failed_at = 0.0;
+        return $this->redis;
+    }
+
+    /**
+     * Open the page cache connection to a Redis Cluster. A cluster with a primary that does not
+     * answer counts as down: Redis refuses every key once its node timeout passes.
+     *
+     * @param string[] $seeds host:port seed nodes.
+     * @return ClusterAdapter|null
+     */
+    private function connect_cluster(array $seeds) {
+        global $aceredis_page_connection;
+        $timeout = defined('ACEREDIS_TIMEOUT') ? (float) ACEREDIS_TIMEOUT : 0.5;
+        try {
+            $redis = ClusterAdapter::open($seeds, self::cluster_options((array) $this->settings, $timeout));
+            if ($redis) {
+                try {
+                    $redis->setOption(\Redis::OPT_SERIALIZER, (defined('\Redis::SERIALIZER_IGBINARY') && function_exists('igbinary_serialize')) ? \Redis::SERIALIZER_IGBINARY : \Redis::SERIALIZER_PHP);
+                } catch (\Throwable $t) {
+                    // Non-fatal if the option is unsupported.
+                }
+            }
+            if (!$redis || !$redis->ping()) {
+                Logger::problem('Redis Cluster unavailable: ' . ($redis ? $redis->getLastError() : ClusterAdapter::$open_error));
+                $this->redis = null;
+                $this->record_redis_issue();
+                return $this->connect_failed();
+            }
+            $redis->client('SETNAME', 'ace-redis-cache');
+        } catch (\Throwable $e) {
+            $this->redis = null;
+            $this->record_redis_issue();
+            return $this->connect_failed();
+        }
+        $this->redis = $redis;
+        $aceredis_page_connection = $this->redis;
+        $this->unavailable = false;
+        $this->connect_failed_at = 0.0;
+        $this->recover_after_outage();
+        return $this->redis;
+    }
+
+    /**
+     * The save-time test for a Redis Cluster: every primary must answer.
+     *
+     * @return array{ok:bool,reason:string,message:string}
+     */
+    private static function probe_cluster(
+        array $seeds,
+        #[\SensitiveParameter]
+        array $settings,
+        $database
+    ) {
+        $fail = function ($message) {
+            return ['ok' => false, 'reason' => 'cluster', 'message' => $message];
+        };
+        if ((int) $database > 0) {
+            return $fail(sprintf('A Redis Cluster only has database 0, and database %d is set. Set the database to 0.', (int) $database));
+        }
+        if (!class_exists('\\RedisCluster', false)) {
+            return $fail('This server\'s PHP Redis extension has no Redis Cluster client. Ask your host for a current php-redis, then save again.');
+        }
+        $timeout = defined('ACEREDIS_TIMEOUT') ? max(1.0, (float) ACEREDIS_TIMEOUT) : 2.0;
+        $redis = ClusterAdapter::open($seeds, self::cluster_options($settings, $timeout));
+        if (!$redis) {
+            return $fail(sprintf('None of the cluster nodes (%1$s) answered as a Redis Cluster (%2$s). Check the addresses, the password and that cluster mode is on.', implode(', ', $seeds), ClusterAdapter::$open_error));
+        }
+        try {
+            if (!$redis->ping()) {
+                return $fail(sprintf('The cluster answered, but not every primary did: %s. A cluster with a primary down refuses every key, so the cache cannot be switched on until it is back.', $redis->getLastError()));
+            }
+        } catch (\Throwable $e) {
+            return $fail(sprintf('The cluster did not answer a test command (%s).', $e->getMessage()));
+        } finally {
+            $redis->close();
+        }
+        return ['ok' => true, 'reason' => '', 'message' => ''];
+    }
+
+    /**
      * Try a connection with the given details and say plainly what failed. Used before the
      * cache is switched on or its connection details change; never touches the shared
      * connection, the circuit breaker or the issue counters.
@@ -334,11 +477,12 @@ class RedisConnection {
         $username = $target['username'];
         $socket = ConnectionSettings::page_store_socket($settings);
         $database = (int) $target['database'];
-        $sentinel = Sentinel::config($settings);
-        if ($sentinel !== null) {
+        $cluster = ClusterAdapter::seeds($settings);
+        $sentinel = $cluster ? null : Sentinel::config($settings);
+        if ($sentinel !== null || $cluster) {
             $socket = '';
         }
-        $memo = md5($host . '|' . $port . '|' . $password . '|' . ($tls ? 1 : 0) . '|' . $username . '|' . $socket . '|' . $database . '|' . ($sentinel ? implode(',', $sentinel['sentinels']) . '/' . $sentinel['service'] : ''));
+        $memo = md5($host . '|' . $port . '|' . $password . '|' . ($tls ? 1 : 0) . '|' . $username . '|' . $socket . '|' . $database . '|' . ($sentinel ? implode(',', $sentinel['sentinels']) . '/' . $sentinel['service'] : '') . '|' . implode(',', $cluster));
         if (isset(self::$probe_results[$memo])) {
             return self::$probe_results[$memo];
         }
@@ -346,8 +490,14 @@ class RedisConnection {
         $fail = function ($reason, $message) use ($memo) {
             return self::$probe_results[$memo] = ['ok' => false, 'reason' => $reason, 'message' => $message];
         };
+        if (self::apcu_chosen($settings)) {
+            return Backend::probe();
+        }
         if (!class_exists('\\Redis', false)) {
             return $fail('extension_missing', 'The PHP Redis extension (phpredis) is not installed on this server, so the cache cannot be switched on. Ask your host to enable php-redis, then save again.');
+        }
+        if ($cluster) {
+            return self::$probe_results[$memo] = self::probe_cluster($cluster, $settings, $database);
         }
         if ($sentinel !== null) {
             // Ask the sentinels afresh: this is the moment the details are being checked.
@@ -485,7 +635,7 @@ class RedisConnection {
         }
         $old = is_array($old) ? $old : [];
         $changed = empty($old['enabled']);
-        foreach (['host' => '127.0.0.1', 'port' => 6379, 'password' => '', 'enable_tls' => 0, 'username' => '', 'socket' => '', 'database' => 0, 'sentinel_hosts' => '', 'sentinel_service' => ''] as $field => $default) {
+        foreach (['host' => '127.0.0.1', 'port' => 6379, 'password' => '', 'enable_tls' => 0, 'username' => '', 'socket' => '', 'database' => 0, 'sentinel_hosts' => '', 'sentinel_service' => '', 'cluster_nodes' => '', 'backend' => 'redis'] as $field => $default) {
             if ((string) ($old[$field] ?? $default) !== (string) ($new[$field] ?? $default)) {
                 $changed = true;
             }
@@ -575,6 +725,17 @@ class RedisConnection {
      * @throws \RedisException on timeout or failure
      */
     private function execute_with_timeout(callable $fn, $redis, $max_time) {
+        // APCu answers in microseconds and has no read timeout. A call it cannot do (for example
+        // a counter from WP-CLI) is an answer of "nothing", never a fatal error.
+        if ($redis instanceof ApcuStore) {
+            try {
+                return $fn($redis);
+            } catch (\RuntimeException $e) {
+                Logger::trace('Ace Redis Cache: APCu store: ' . $e->getMessage());
+                return null;
+            }
+        }
+
         $start_time = microtime(true);
         
         // Set Redis timeout for this operation
@@ -934,6 +1095,16 @@ class RedisConnection {
         $suggestions = [];
         $type = 'Unknown';
         
+        // The APCu store: none of the Redis server advice (persistence, clients, memory policy) applies.
+        if (($info['redis_mode'] ?? '') === 'apcu') {
+            $suggestions[] = __('Using APCu, this server\'s own memory: one server only, emptied whenever PHP restarts. Redis is recommended when you can run it.', 'ace-redis-cache');
+            if (!empty($info['apcu_expunges'])) {
+                /* translators: %d: number of times */
+                $suggestions[] = sprintf(__('APCu has emptied itself %d times because it filled up. Raise apc.shm_size.', 'ace-redis-cache'), (int) $info['apcu_expunges']);
+            }
+            return ['type' => __('APCu (this server\'s memory)', 'ace-redis-cache'), 'suggestions' => $suggestions];
+        }
+
         // Detect server type based on info
         if (isset($info['redis_mode'])) {
             $type = ucfirst($info['redis_mode']);

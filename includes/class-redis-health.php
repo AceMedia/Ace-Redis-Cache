@@ -279,7 +279,9 @@ class RedisHealth {
         } catch (\Throwable $t) {
             Logger::trace('Ace Redis Cache: site key count stopped: ' . $t->getMessage());
             delete_transient(self::KEYCOUNT_TRANSIENT);
-            $idle['message'] = __('The Redis server does not allow the SCAN command, so this site\'s keys cannot be counted.', 'ace-redis-cache');
+            $idle['message'] = $redis instanceof ClusterAdapter
+                ? __('A Redis Cluster primary is not answering, so this site\'s key count is unknown until it is back.', 'ace-redis-cache')
+                : __('The Redis server does not allow the SCAN command, so this site\'s keys cannot be counted.', 'ace-redis-cache');
             return $idle;
         }
 

@@ -4,15 +4,17 @@ Tags: cache, redis, performance, object cache, page cache
 Requires at least: 5.0
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 0.10.8
+Stable tag: 0.11.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
-Smart Redis-powered caching with WordPress Block API support and configurable exclusions for any plugins.
+Cache WordPress pages, blocks and objects in Redis, with configurable exclusions for plugins.
 
 == Description ==
 
-High-performance full-page, block-aware and object caching layer for WordPress with dynamic placeholder expansion, micro-caching, intelligent minification, and Brotli/Gzip compression. Designed for edge-grade throughput while preserving dynamic user-facing fragments safely.
+Redis is the default cache back end and the one I recommend. It keeps cached pages, rendered blocks and WordPress objects available across PHP restarts, and multiple web servers can share the same cache. You can use a single Redis server, Redis Sentinel or Redis Cluster.
+
+Full-page caching supports dynamic placeholders, micro-caching, minification and Brotli/Gzip compression. If Redis is unavailable on your hosting plan and your site runs on a single server, you can select APCu in the plugin settings. Its cache starts empty after PHP restarts.
 
 Includes a Redis object cache drop-in, an advanced-cache page cache drop-in, a block HTML cache with per-profile TTLs, Varnish ban integration, circuit-breaker reliability and AWS ElastiCache/Valkey TLS+SNI support.
 
@@ -152,9 +154,17 @@ Yes, from 0.10.8. On the Connection tab enter your sentinels (one host:port per 
 
 = Does it work with Redis Cluster? =
 
-It works with managed services that present a cluster behind a single address, because every command the plugin sends names one key. A self-managed cluster, where the client has to follow redirects between nodes, is not supported yet.
+It works with managed services that present a cluster behind a single address, because every command the plugin sends names one key. A self-managed cluster, where the client has to follow redirects between nodes, is supported from 0.11.0: list some of its nodes in the Redis Cluster nodes setting.
 
 == Changelog ==
+
+= 0.11.0 =
+* Redis is now optional. A site without Redis can cache in the server's own memory with APCu, chosen on the settings screen or offered when no Redis answers at set-up. It works on one server only and starts empty after PHP restarts, so Redis is still what I recommend.
+* Redis Cluster support. List some of the cluster's nodes in the new Redis Cluster nodes setting, or in `ACEREDIS_CLUSTER_NODES` in wp-config.php, and the plugin, the object cache and the page cache all use the cluster. Status and Site Health show every primary and treat the cluster as down while any primary is.
+* New: an optional local memory tier that keeps the autoloaded options in APCu for a few seconds. It is off by default and only pays when Redis is on another server or the autoloaded options are large.
+* The settings screen has a new look, with quick actions in the sidebar: Clear Block Cache, Test Connection and Refresh OPcache. It uses the Press Start 2P font by Cody Boisclair (SIL Open Font License 1.1), bundled with the plugin.
+* New: an optional cache warmer, off by default. When I switch it on under Cache warming, it checks the next forty pages every ten minutes (home, archives, terms, then the newest posts) and queues the ones that are not stored for the background refresher. It stands down above a load limit or when the `aceredis_warm_paused` filter says so, and the list of pages can be changed with `aceredis_warm_urls`. `wp aceredis warm status` and `wp aceredis warm run` show it and drive it.
+* Wording: the settings screen, the REST field descriptions and this file say security token throughout.
 
 = 0.10.8 =
 * Redis Sentinel support. Give the plugin your sentinels and the service name and it asks them for the current primary whenever it connects, in the plugin and in both drop-ins, and finds the new primary by itself after a failover. New settings on the Connection tab, and `ACEREDIS_SENTINELS`, `ACEREDIS_SENTINEL_SERVICE` and `ACEREDIS_SENTINEL_PASSWORD` constants. The connection test says when no sentinel could name a primary, and `wp aceredis status` shows which server is the primary and when it last changed.
@@ -255,7 +265,7 @@ It works with managed services that present a cluster behind a single address, b
 * The stale purge reads the live generation from Redis instead of the process's memo, so a long cron run can no longer remove the current generation, and overlapping purges stand down.
 
 = 0.9.0 =
-* New setting, off by default: serve cached pages to logged-in users on the front end. Each group (administrators, editors, members who cannot edit, WooCommerce customers) has its own copy, apart from the guest copy; the toolbar is rendered fresh and every nonce is swapped for the viewer's own on each hit. Previews, the Customizer, POST requests and ?aceredis_nocache=1 always bypass, a copy is served only while fresh, and purges drop every variant.
+* New setting, off by default: serve cached pages to logged-in users on the front end. Each group (administrators, editors, members who cannot edit, WooCommerce customers) has its own copy, apart from the guest copy; the toolbar is rendered fresh and every security token is swapped for the viewer's own on each hit. Previews, the Customizer, POST requests and ?aceredis_nocache=1 always bypass, a copy is served only while fresh, and purges drop every variant.
 * New settings for signed-in object cache reads: signed-in front-end pages (on, as before) and wp-admin screens (off) read the shared object cache without writing to it; on WooCommerce sites, basket and checkout reads too.
 * New wp-admin query cache, off by default: core's uncached admin reads (month filters, custom field keys, media checks) plus aceredis_admin_cache_remember() / aceredis_admin_cache_bump() for plugins.
 

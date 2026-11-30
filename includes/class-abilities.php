@@ -249,6 +249,10 @@ class Abilities {
         $host = (string) ($summary['host'] ?? '');
         $port = (string) ($summary['port'] ?? '');
         unset($summary['host'], $summary['port']);
+        // The APCu state file's path and the system user names say nothing an agent needs.
+        if (!empty($summary['apcu']['state'])) {
+            unset($summary['apcu']['state']['path'], $summary['apcu']['state']['users']);
+        }
         if ($host !== '' && isset($summary['redis']['message']) && is_string($summary['redis']['message'])) {
             // The failure message names the server; an agent has no need of it.
             $summary['redis']['message'] = str_replace([$host . ':' . $port, $host], __('the Redis server', 'ace-redis-cache'), $summary['redis']['message']);

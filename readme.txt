@@ -4,7 +4,7 @@ Tags: cache, redis, performance, object cache, page cache
 Requires at least: 5.0
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 0.10.2
+Stable tag: 0.10.3
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -35,6 +35,9 @@ Clearing a URL with meaningful query parameters removes that exact normalised qu
 The registry is scoped to the configured site and path, with up to 256 live variants per path. Expired members make room for new entries. If the registry is full or Redis cannot record a URL, that response is served live. No global Redis scan or database flush is needed. Related archive refreshes also invalidate recorded query variants; identifying additional related archives remains the site's existing hook/filter behaviour.
 
 == Changelog ==
+
+= 0.10.3 =
+* Fixed a fatal error on servers without the PHP Redis extension (`Class "Redis" not found`). With the extension missing the plugin now behaves as it does when no Redis server answers: every request is served uncached.
 
 = 0.10.2 =
 * When a background refresh stores a new copy of a page, clear that page in a Varnish in front of the site, so visitors get the refreshed copy without waiting for Varnish's own lifetime to run out.

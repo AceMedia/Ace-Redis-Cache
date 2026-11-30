@@ -7,7 +7,7 @@
 A free Redis page cache and object cache for WordPress.<br>
 No paid tier, no upsell. It is my way of giving back.
 
-<a href="readme.txt"><img alt="Version 0.10.2" src="https://img.shields.io/badge/version-0.10.2-f39510?style=flat-square&labelColor=1b1d1e"></a>
+<a href="readme.txt"><img alt="Version 0.10.3" src="https://img.shields.io/badge/version-0.10.3-f39510?style=flat-square&labelColor=1b1d1e"></a>
 <a href="https://wordpress.org/"><img alt="WordPress 5.0 or later" src="https://img.shields.io/badge/WordPress-5.0%2B-f39510?style=flat-square&labelColor=1b1d1e"></a>
 <a href="https://www.php.net/"><img alt="PHP 7.4 or later" src="https://img.shields.io/badge/PHP-7.4%2B-f39510?style=flat-square&labelColor=1b1d1e"></a>
 <a href="https://github.com/AceMedia/Ace-Redis-Cache/wiki/Requirements-and-hosting"><img alt="Redis or Valkey required" src="https://img.shields.io/badge/Redis%20or%20Valkey-required-f39510?style=flat-square&labelColor=1b1d1e"></a>

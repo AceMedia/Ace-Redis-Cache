@@ -52,6 +52,12 @@ class RedisConnection {
         // instances.
         global $aceredis_page_connection;
 
+        // Without the PHP Redis extension there is nothing to connect with. Answer "no connection",
+        // the same as an unreachable server, so every caller falls back to an uncached request.
+        if (!class_exists('\\Redis', false)) {
+            return null;
+        }
+
         if (!$force_reconnect && $aceredis_page_connection instanceof \Redis) {
             $this->redis = $aceredis_page_connection;
             return $this->redis;

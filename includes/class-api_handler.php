@@ -1545,7 +1545,7 @@ class API_Handler {
                 // Try to create a temporary Redis connection directly only if cache is enabled
                 if (!empty($settings['enabled'])) {
                     try {
-                        if (!empty($settings['host']) && !empty($settings['port'])) {
+                        if (class_exists('\\Redis', false) && !empty($settings['host']) && !empty($settings['port'])) {
                             $redis = new \Redis();
                             $connected = $redis->connect($settings['host'], $settings['port'], 2); // 2 second timeout
                             

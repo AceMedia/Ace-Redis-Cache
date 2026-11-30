@@ -83,7 +83,7 @@ No Redis account comes with the plugin. If your host does not offer Redis, you w
 4. Tick **Enable Cache**. A fresh install starts with caching off, so nothing happens until you do.
 5. On the **Caching** tab choose what to cache: the page cache, the object cache and the transient cache each have their own switch and lifetime.
 6. Add `define('WP_CACHE', true);` to `wp-config.php` so WordPress loads the page cache drop-in.
-7. Load a page a few times while signed out and look for `X-AceRedisCache: HIT`. With the transient cache on the second response is a hit; with it off a page is stored on its second view (`MISS; reason=first_view` on the first), so the third is.
+7. Load a page twice while signed out and look for `X-AceRedisCache: HIT` on the second response.
 
 The plugin installs and updates its two drop-ins itself: `wp-content/advanced-cache.php` when the page cache is on, and `wp-content/object-cache.php` when the transient cache is on. It never overwrites a drop-in that belongs to something else, and it leaves symlinks alone. If your deploy process builds `wp-content` from version control, copy both files from `assets/dropins/` as part of the deploy.
 
@@ -123,8 +123,6 @@ All optional. The drop-ins run before WordPress has read its settings, so anythi
 | `ACEREDIS_VERIFY_TLS` | Verify the server certificate on object cache TLS connections. |
 | `ACEREDIS_TIMEOUT`, `ACEREDIS_READ_TIMEOUT` | Connect and read timeouts in seconds. Default 0.5 each. |
 | `ACEREDIS_OP_TIMEOUT`, `ACEREDIS_MAX_RETRIES` | Time allowed per Redis operation (0.5) and attempts (2) inside the plugin. |
-| `ACEREDIS_SKIP_CONNECTION_TEST` | `true` lets the settings be saved with the cache on without testing the connection first, for hosts where wp-admin cannot reach Redis but the front end can. |
-| `ACEREDIS_DISABLED` | `true` is the emergency off switch: the plugin opens no Redis connection and registers no caching hooks, `object-cache.php` hands over to WordPress's own in-memory cache and `advanced-cache.php` returns at once. The settings screen still loads and says the switch is set. |
 | `ACEREDIS_PAGE_HOST`, `ACEREDIS_PAGE_PORT`, `ACEREDIS_PAGE_PASSWORD`, `ACEREDIS_PAGE_DB` | Point the page cache drop-in at a different Redis from the object cache. Use `'tls://host'` for TLS. |
 
 **Page cache**
@@ -140,9 +138,6 @@ All optional. The drop-ins run before WordPress has read its settings, so anythi
 | `ACEREDIS_BLOCK_CACHE` | `true` or `false` overrides the block cache setting. |
 | `ACEREDIS_VARNISH` | `true`, `false` or `'auto'` (default). |
 | `ACEREDIS_VARNISH_HOST` | `'host:port'` of the Varnish to purge. Default `127.0.0.1:6081`. |
-| `ACEREDIS_CONDITIONAL` | `false` stops page cache hits answering `If-None-Match` and `If-Modified-Since` with `304 Not Modified`. |
-| `ACEREDIS_BACKGROUND_LOCK` | Path of a lock file shared by every site on a server, so background page warming takes turns. Unset by default. |
-| `ACEREDIS_DEBUG_TRACE` | `true` (with `WP_DEBUG`) writes the plugin's internal trace lines to debug.log. Off by default; real problems are logged under `WP_DEBUG` either way. |
 
 **Object cache**
 
@@ -166,8 +161,7 @@ The full list, with the filters that do the same job, is in [Constants and filte
 
 | Header | Values |
 |---|---|
-| `X-AceRedisCache` | `HIT`, `HIT-COMPRESSED`, `HIT (advcache)`, `HIT (advcache, stale)`, `MISS`, or `BYPASS`. When a page was not cached the value ends with why, for example `BYPASS; reason=logged_in` or `MISS; reason=empty_main`. |
-| `ETag` | Names the stored copy on a page cache hit. Send it back in `If-None-Match` for a `304 Not Modified` with no body. `Last-Modified` is added when Browser Cache Headers is on. |
+| `X-AceRedisCache` | `HIT`, `HIT-COMPRESSED`, `HIT (advcache)`, `HIT (advcache, stale)`, `MISS`, or `BYPASS` followed by `private`, `donotcachepage`, `param`, `preview` or `crawler`. |
 | `X-Ace-Early` | What the drop-in did before WordPress loaded: `HIT`, `HIT stale`, `MISS` with a reason (`no-connection`, `no-tokens`, `no-key`, `dynamic` and others) or `BYPASS` with a reason. Ends `; dark-launch` when `ACEREDIS_EARLY_SERVE` is not set. |
 | `X-AceRedisCache-Variant` | The signed-in group a logged-in copy belongs to. |
 | `X-AceRedisCache-Skip` | Why a signed-in response was not stored. |
@@ -175,10 +169,6 @@ The full list, with the filters that do the same job, is in [Constants and filte
 | `Cache-Control`, `Expires`, `Vary: Cookie` | Sent on hits when Browser Cache Headers is on. |
 
 With "cache meta headers" switched on you also get `X-AceRedisCache-Age`, `Age`, `X-AceRedisCache-TTL-Remaining`, `X-AceRedisCache-Orig-TTL`, `X-AceRedisCache-Compression` and the `X-AceRedisCache-Dynamic-*` counters. See [Response headers](https://github.com/AceMedia/Ace-Redis-Cache/wiki/Response-headers).
-
-`BYPASS` reasons (the cache was not used): `logged_in`, `cookie`, `query_string`, `excluded_path`, `method`, `crawler`, `preview`, `private_response`, `donotcachepage`, `warming`, `redis_unavailable`, `outage_recovery`.
-
-`MISS` reasons (rendered but not stored): `first_view`, `empty_main`, `empty_body`, `is_404`, `status_not_200`, `is_search`, `is_feed`, `protected_post`, `host_mismatch`, `ip_host`, `local_dev_asset_reference`, plus any a site adds with the `aceredis_page_store_block_reason` filter. Each one is explained in the plugin's readme.txt. Return false from the `aceredis_expose_bypass_reason` filter to leave reasons out.
 
 To skip the page cache for one request, add `?aceredis_nocache=1`.
 

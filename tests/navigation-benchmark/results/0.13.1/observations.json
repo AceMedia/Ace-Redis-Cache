@@ -1,0 +1,1314 @@
+{
+  "browserVersion": "150.0.7871.114",
+  "warm": true,
+  "rttMs": 120,
+  "bytesPerSecondPerResponse": 400000,
+  "warmChecks": [
+    {
+      "path": "/arc-bench-small-control-source/",
+      "cache": "HIT (advcache)"
+    },
+    {
+      "path": "/arc-bench-small-control-predicted/",
+      "cache": "HIT (advcache)"
+    },
+    {
+      "path": "/arc-bench-small-control-alternative/",
+      "cache": "HIT (advcache)"
+    },
+    {
+      "path": "/arc-bench-small-treatment-source/",
+      "cache": "HIT (advcache)"
+    },
+    {
+      "path": "/arc-bench-small-treatment-predicted/",
+      "cache": "HIT (advcache)"
+    },
+    {
+      "path": "/arc-bench-small-treatment-alternative/",
+      "cache": "HIT (advcache)"
+    },
+    {
+      "path": "/arc-bench-large-control-source/",
+      "cache": "HIT (advcache)"
+    },
+    {
+      "path": "/arc-bench-large-control-predicted/",
+      "cache": "HIT (advcache)"
+    },
+    {
+      "path": "/arc-bench-large-control-alternative/",
+      "cache": "HIT (advcache)"
+    },
+    {
+      "path": "/arc-bench-large-treatment-source/",
+      "cache": "HIT (advcache)"
+    },
+    {
+      "path": "/arc-bench-large-treatment-predicted/",
+      "cache": "HIT (advcache)"
+    },
+    {
+      "path": "/arc-bench-large-treatment-alternative/",
+      "cache": "HIT (advcache)"
+    }
+  ],
+  "pairsPerOutcome": 3,
+  "dwellMs": 1200,
+  "summaries": [
+    {
+      "size": "small",
+      "destination": "predicted",
+      "medianPairedTtfbDeltaMs": -134.89999997615814,
+      "medianPairedLoadDeltaMs": -264.60000002384186,
+      "medianPairedBodyDeltaBytes": 18
+    },
+    {
+      "size": "small",
+      "destination": "alternative",
+      "medianPairedTtfbDeltaMs": 9.600000023841858,
+      "medianPairedLoadDeltaMs": 0.800000011920929,
+      "medianPairedBodyDeltaBytes": 73367
+    },
+    {
+      "size": "large",
+      "destination": "predicted",
+      "medianPairedTtfbDeltaMs": -147.89999997615814,
+      "medianPairedLoadDeltaMs": -461.5,
+      "medianPairedBodyDeltaBytes": 14
+    },
+    {
+      "size": "large",
+      "destination": "alternative",
+      "medianPairedTtfbDeltaMs": -2.599999964237213,
+      "medianPairedLoadDeltaMs": 24.30000001192093,
+      "medianPairedBodyDeltaBytes": 167381
+    }
+  ],
+  "rows": [
+    {
+      "pair": 1,
+      "arm": "control",
+      "destination": "predicted",
+      "size": "small",
+      "ttfbMs": 177.0999999642372,
+      "loadMs": 993.2999999523163,
+      "delivery": "",
+      "prefetched": 0,
+      "destinationBodyBytes": 73335,
+      "unusedPrefetchBodyBytes": 0,
+      "destinationResponses": [
+        {
+          "path": "/arc-bench-small-control-predicted/",
+          "purpose": "navigation",
+          "bytes": 73335,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        }
+      ],
+      "documents": [
+        {
+          "path": "/arc-bench-small-control-source/",
+          "purpose": "navigation",
+          "bytes": 69400,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        },
+        {
+          "path": "/arc-bench-small-control-predicted/",
+          "purpose": "navigation",
+          "bytes": 73335,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        }
+      ]
+    },
+    {
+      "pair": 1,
+      "arm": "treatment",
+      "destination": "predicted",
+      "size": "small",
+      "ttfbMs": 34.89999997615814,
+      "loadMs": 646.5,
+      "delivery": "navigational-prefetch",
+      "prefetched": 1,
+      "destinationBodyBytes": 73353,
+      "unusedPrefetchBodyBytes": 0,
+      "destinationResponses": [
+        {
+          "path": "/arc-bench-small-treatment-predicted/",
+          "purpose": "prefetch",
+          "bytes": 73353,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        }
+      ],
+      "documents": [
+        {
+          "path": "/arc-bench-small-treatment-source/",
+          "purpose": "navigation",
+          "bytes": 69899,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        },
+        {
+          "path": "/arc-bench-small-treatment-predicted/",
+          "purpose": "prefetch",
+          "bytes": 73353,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        }
+      ]
+    },
+    {
+      "pair": 1,
+      "arm": "control",
+      "destination": "alternative",
+      "size": "small",
+      "ttfbMs": 165.70000004768372,
+      "loadMs": 963.4000000357628,
+      "delivery": "",
+      "prefetched": 0,
+      "destinationBodyBytes": 73349,
+      "unusedPrefetchBodyBytes": 0,
+      "destinationResponses": [
+        {
+          "path": "/arc-bench-small-control-alternative/",
+          "purpose": "navigation",
+          "bytes": 73349,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        }
+      ],
+      "documents": [
+        {
+          "path": "/arc-bench-small-control-source/",
+          "purpose": "navigation",
+          "bytes": 69400,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        },
+        {
+          "path": "/arc-bench-small-control-alternative/",
+          "purpose": "navigation",
+          "bytes": 73349,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        }
+      ]
+    },
+    {
+      "pair": 1,
+      "arm": "treatment",
+      "destination": "alternative",
+      "size": "small",
+      "ttfbMs": 212.30000001192093,
+      "loadMs": 1088.800000011921,
+      "delivery": "",
+      "prefetched": 1,
+      "destinationBodyBytes": 146716,
+      "unusedPrefetchBodyBytes": 73353,
+      "destinationResponses": [
+        {
+          "path": "/arc-bench-small-treatment-predicted/",
+          "purpose": "prefetch",
+          "bytes": 73353,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        },
+        {
+          "path": "/arc-bench-small-treatment-alternative/",
+          "purpose": "navigation",
+          "bytes": 73363,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        }
+      ],
+      "documents": [
+        {
+          "path": "/arc-bench-small-treatment-source/",
+          "purpose": "navigation",
+          "bytes": 69899,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        },
+        {
+          "path": "/arc-bench-small-treatment-predicted/",
+          "purpose": "prefetch",
+          "bytes": 73353,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        },
+        {
+          "path": "/arc-bench-small-treatment-alternative/",
+          "purpose": "navigation",
+          "bytes": 73363,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        }
+      ]
+    },
+    {
+      "pair": 1,
+      "arm": "control",
+      "destination": "predicted",
+      "size": "large",
+      "ttfbMs": 166.29999995231628,
+      "loadMs": 1165.0999999642372,
+      "delivery": "",
+      "prefetched": 0,
+      "destinationBodyBytes": 167547,
+      "unusedPrefetchBodyBytes": 0,
+      "destinationResponses": [
+        {
+          "path": "/arc-bench-large-control-predicted/",
+          "purpose": "navigation",
+          "bytes": 167547,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        }
+      ],
+      "documents": [
+        {
+          "path": "/arc-bench-large-control-source/",
+          "purpose": "navigation",
+          "bytes": 69439,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        },
+        {
+          "path": "/arc-bench-large-control-predicted/",
+          "purpose": "navigation",
+          "bytes": 167547,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        }
+      ]
+    },
+    {
+      "pair": 1,
+      "arm": "treatment",
+      "destination": "predicted",
+      "size": "large",
+      "ttfbMs": 37,
+      "loadMs": 802.5,
+      "delivery": "navigational-prefetch",
+      "prefetched": 1,
+      "destinationBodyBytes": 167561,
+      "unusedPrefetchBodyBytes": 0,
+      "destinationResponses": [
+        {
+          "path": "/arc-bench-large-treatment-predicted/",
+          "purpose": "prefetch",
+          "bytes": 167561,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        }
+      ],
+      "documents": [
+        {
+          "path": "/arc-bench-large-treatment-source/",
+          "purpose": "navigation",
+          "bytes": 69899,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        },
+        {
+          "path": "/arc-bench-large-treatment-predicted/",
+          "purpose": "prefetch",
+          "bytes": 167561,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        }
+      ]
+    },
+    {
+      "pair": 1,
+      "arm": "control",
+      "destination": "alternative",
+      "size": "large",
+      "ttfbMs": 148.39999997615814,
+      "loadMs": 1218.0999999642372,
+      "delivery": "",
+      "prefetched": 0,
+      "destinationBodyBytes": 167561,
+      "unusedPrefetchBodyBytes": 0,
+      "destinationResponses": [
+        {
+          "path": "/arc-bench-large-control-alternative/",
+          "purpose": "navigation",
+          "bytes": 167561,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        }
+      ],
+      "documents": [
+        {
+          "path": "/arc-bench-large-control-source/",
+          "purpose": "navigation",
+          "bytes": 69439,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        },
+        {
+          "path": "/arc-bench-large-control-alternative/",
+          "purpose": "navigation",
+          "bytes": 167561,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        }
+      ]
+    },
+    {
+      "pair": 1,
+      "arm": "treatment",
+      "destination": "alternative",
+      "size": "large",
+      "ttfbMs": 141.30000001192093,
+      "loadMs": 1204,
+      "delivery": "",
+      "prefetched": 1,
+      "destinationBodyBytes": 334942,
+      "unusedPrefetchBodyBytes": 167561,
+      "destinationResponses": [
+        {
+          "path": "/arc-bench-large-treatment-predicted/",
+          "purpose": "prefetch",
+          "bytes": 167561,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        },
+        {
+          "path": "/arc-bench-large-treatment-alternative/",
+          "purpose": "navigation",
+          "bytes": 167381,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        }
+      ],
+      "documents": [
+        {
+          "path": "/arc-bench-large-treatment-source/",
+          "purpose": "navigation",
+          "bytes": 69899,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        },
+        {
+          "path": "/arc-bench-large-treatment-predicted/",
+          "purpose": "prefetch",
+          "bytes": 167561,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        },
+        {
+          "path": "/arc-bench-large-treatment-alternative/",
+          "purpose": "navigation",
+          "bytes": 167381,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        }
+      ]
+    },
+    {
+      "pair": 2,
+      "arm": "treatment",
+      "destination": "alternative",
+      "size": "large",
+      "ttfbMs": 157.19999998807907,
+      "loadMs": 1235.800000011921,
+      "delivery": "",
+      "prefetched": 1,
+      "destinationBodyBytes": 334942,
+      "unusedPrefetchBodyBytes": 167561,
+      "destinationResponses": [
+        {
+          "path": "/arc-bench-large-treatment-predicted/",
+          "purpose": "prefetch",
+          "bytes": 167561,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        },
+        {
+          "path": "/arc-bench-large-treatment-alternative/",
+          "purpose": "navigation",
+          "bytes": 167381,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        }
+      ],
+      "documents": [
+        {
+          "path": "/arc-bench-large-treatment-source/",
+          "purpose": "navigation",
+          "bytes": 69899,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        },
+        {
+          "path": "/arc-bench-large-treatment-predicted/",
+          "purpose": "prefetch",
+          "bytes": 167561,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        },
+        {
+          "path": "/arc-bench-large-treatment-alternative/",
+          "purpose": "navigation",
+          "bytes": 167381,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        }
+      ]
+    },
+    {
+      "pair": 2,
+      "arm": "control",
+      "destination": "alternative",
+      "size": "large",
+      "ttfbMs": 144.80000001192093,
+      "loadMs": 1211.5,
+      "delivery": "",
+      "prefetched": 0,
+      "destinationBodyBytes": 167561,
+      "unusedPrefetchBodyBytes": 0,
+      "destinationResponses": [
+        {
+          "path": "/arc-bench-large-control-alternative/",
+          "purpose": "navigation",
+          "bytes": 167561,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        }
+      ],
+      "documents": [
+        {
+          "path": "/arc-bench-large-control-source/",
+          "purpose": "navigation",
+          "bytes": 69439,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        },
+        {
+          "path": "/arc-bench-large-control-alternative/",
+          "purpose": "navigation",
+          "bytes": 167561,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        }
+      ]
+    },
+    {
+      "pair": 2,
+      "arm": "treatment",
+      "destination": "predicted",
+      "size": "large",
+      "ttfbMs": 20.30000001192093,
+      "loadMs": 869.6999999880791,
+      "delivery": "navigational-prefetch",
+      "prefetched": 1,
+      "destinationBodyBytes": 167561,
+      "unusedPrefetchBodyBytes": 0,
+      "destinationResponses": [
+        {
+          "path": "/arc-bench-large-treatment-predicted/",
+          "purpose": "prefetch",
+          "bytes": 167561,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        }
+      ],
+      "documents": [
+        {
+          "path": "/arc-bench-large-treatment-source/",
+          "purpose": "navigation",
+          "bytes": 69899,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        },
+        {
+          "path": "/arc-bench-large-treatment-predicted/",
+          "purpose": "prefetch",
+          "bytes": 167561,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        }
+      ]
+    },
+    {
+      "pair": 2,
+      "arm": "control",
+      "destination": "predicted",
+      "size": "large",
+      "ttfbMs": 168.19999998807907,
+      "loadMs": 1331.199999988079,
+      "delivery": "",
+      "prefetched": 0,
+      "destinationBodyBytes": 167547,
+      "unusedPrefetchBodyBytes": 0,
+      "destinationResponses": [
+        {
+          "path": "/arc-bench-large-control-predicted/",
+          "purpose": "navigation",
+          "bytes": 167547,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        }
+      ],
+      "documents": [
+        {
+          "path": "/arc-bench-large-control-source/",
+          "purpose": "navigation",
+          "bytes": 69439,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        },
+        {
+          "path": "/arc-bench-large-control-predicted/",
+          "purpose": "navigation",
+          "bytes": 167547,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        }
+      ]
+    },
+    {
+      "pair": 2,
+      "arm": "treatment",
+      "destination": "alternative",
+      "size": "small",
+      "ttfbMs": 157.19999998807907,
+      "loadMs": 982.8999999761581,
+      "delivery": "",
+      "prefetched": 1,
+      "destinationBodyBytes": 146716,
+      "unusedPrefetchBodyBytes": 73353,
+      "destinationResponses": [
+        {
+          "path": "/arc-bench-small-treatment-predicted/",
+          "purpose": "prefetch",
+          "bytes": 73353,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        },
+        {
+          "path": "/arc-bench-small-treatment-alternative/",
+          "purpose": "navigation",
+          "bytes": 73363,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        }
+      ],
+      "documents": [
+        {
+          "path": "/arc-bench-small-treatment-source/",
+          "purpose": "navigation",
+          "bytes": 69899,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        },
+        {
+          "path": "/arc-bench-small-treatment-predicted/",
+          "purpose": "prefetch",
+          "bytes": 73353,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        },
+        {
+          "path": "/arc-bench-small-treatment-alternative/",
+          "purpose": "navigation",
+          "bytes": 73363,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        }
+      ]
+    },
+    {
+      "pair": 2,
+      "arm": "control",
+      "destination": "alternative",
+      "size": "small",
+      "ttfbMs": 162.70000004768372,
+      "loadMs": 996.4000000357628,
+      "delivery": "",
+      "prefetched": 0,
+      "destinationBodyBytes": 73349,
+      "unusedPrefetchBodyBytes": 0,
+      "destinationResponses": [
+        {
+          "path": "/arc-bench-small-control-alternative/",
+          "purpose": "navigation",
+          "bytes": 73349,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        }
+      ],
+      "documents": [
+        {
+          "path": "/arc-bench-small-control-source/",
+          "purpose": "navigation",
+          "bytes": 69400,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        },
+        {
+          "path": "/arc-bench-small-control-alternative/",
+          "purpose": "navigation",
+          "bytes": 73349,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        }
+      ]
+    },
+    {
+      "pair": 2,
+      "arm": "treatment",
+      "destination": "predicted",
+      "size": "small",
+      "ttfbMs": 21.100000023841858,
+      "loadMs": 679.3000000119209,
+      "delivery": "navigational-prefetch",
+      "prefetched": 1,
+      "destinationBodyBytes": 73353,
+      "unusedPrefetchBodyBytes": 0,
+      "destinationResponses": [
+        {
+          "path": "/arc-bench-small-treatment-predicted/",
+          "purpose": "prefetch",
+          "bytes": 73353,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        }
+      ],
+      "documents": [
+        {
+          "path": "/arc-bench-small-treatment-source/",
+          "purpose": "navigation",
+          "bytes": 69899,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        },
+        {
+          "path": "/arc-bench-small-treatment-predicted/",
+          "purpose": "prefetch",
+          "bytes": 73353,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        }
+      ]
+    },
+    {
+      "pair": 2,
+      "arm": "control",
+      "destination": "predicted",
+      "size": "small",
+      "ttfbMs": 156,
+      "loadMs": 943.9000000357628,
+      "delivery": "",
+      "prefetched": 0,
+      "destinationBodyBytes": 73335,
+      "unusedPrefetchBodyBytes": 0,
+      "destinationResponses": [
+        {
+          "path": "/arc-bench-small-control-predicted/",
+          "purpose": "navigation",
+          "bytes": 73335,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        }
+      ],
+      "documents": [
+        {
+          "path": "/arc-bench-small-control-source/",
+          "purpose": "navigation",
+          "bytes": 69400,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        },
+        {
+          "path": "/arc-bench-small-control-predicted/",
+          "purpose": "navigation",
+          "bytes": 73335,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        }
+      ]
+    },
+    {
+      "pair": 3,
+      "arm": "control",
+      "destination": "predicted",
+      "size": "small",
+      "ttfbMs": 145.89999997615814,
+      "loadMs": 914.3000000119209,
+      "delivery": "",
+      "prefetched": 0,
+      "destinationBodyBytes": 73335,
+      "unusedPrefetchBodyBytes": 0,
+      "destinationResponses": [
+        {
+          "path": "/arc-bench-small-control-predicted/",
+          "purpose": "navigation",
+          "bytes": 73335,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        }
+      ],
+      "documents": [
+        {
+          "path": "/arc-bench-small-control-source/",
+          "purpose": "navigation",
+          "bytes": 69400,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        },
+        {
+          "path": "/arc-bench-small-control-predicted/",
+          "purpose": "navigation",
+          "bytes": 73335,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        }
+      ]
+    },
+    {
+      "pair": 3,
+      "arm": "treatment",
+      "destination": "predicted",
+      "size": "small",
+      "ttfbMs": 13.100000023841858,
+      "loadMs": 914.5,
+      "delivery": "navigational-prefetch",
+      "prefetched": 1,
+      "destinationBodyBytes": 73353,
+      "unusedPrefetchBodyBytes": 0,
+      "destinationResponses": [
+        {
+          "path": "/arc-bench-small-treatment-predicted/",
+          "purpose": "prefetch",
+          "bytes": 73353,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        }
+      ],
+      "documents": [
+        {
+          "path": "/arc-bench-small-treatment-source/",
+          "purpose": "navigation",
+          "bytes": 69899,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        },
+        {
+          "path": "/arc-bench-small-treatment-predicted/",
+          "purpose": "prefetch",
+          "bytes": 73353,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        }
+      ]
+    },
+    {
+      "pair": 3,
+      "arm": "control",
+      "destination": "alternative",
+      "size": "small",
+      "ttfbMs": 159.5,
+      "loadMs": 985,
+      "delivery": "",
+      "prefetched": 0,
+      "destinationBodyBytes": 73349,
+      "unusedPrefetchBodyBytes": 0,
+      "destinationResponses": [
+        {
+          "path": "/arc-bench-small-control-alternative/",
+          "purpose": "navigation",
+          "bytes": 73349,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        }
+      ],
+      "documents": [
+        {
+          "path": "/arc-bench-small-control-source/",
+          "purpose": "navigation",
+          "bytes": 69400,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        },
+        {
+          "path": "/arc-bench-small-control-alternative/",
+          "purpose": "navigation",
+          "bytes": 73349,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        }
+      ]
+    },
+    {
+      "pair": 3,
+      "arm": "treatment",
+      "destination": "alternative",
+      "size": "small",
+      "ttfbMs": 169.10000002384186,
+      "loadMs": 985.8000000119209,
+      "delivery": "",
+      "prefetched": 1,
+      "destinationBodyBytes": 146716,
+      "unusedPrefetchBodyBytes": 73353,
+      "destinationResponses": [
+        {
+          "path": "/arc-bench-small-treatment-predicted/",
+          "purpose": "prefetch",
+          "bytes": 73353,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        },
+        {
+          "path": "/arc-bench-small-treatment-alternative/",
+          "purpose": "navigation",
+          "bytes": 73363,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        }
+      ],
+      "documents": [
+        {
+          "path": "/arc-bench-small-treatment-source/",
+          "purpose": "navigation",
+          "bytes": 69899,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        },
+        {
+          "path": "/arc-bench-small-treatment-predicted/",
+          "purpose": "prefetch",
+          "bytes": 73353,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        },
+        {
+          "path": "/arc-bench-small-treatment-alternative/",
+          "purpose": "navigation",
+          "bytes": 73363,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        }
+      ]
+    },
+    {
+      "pair": 3,
+      "arm": "control",
+      "destination": "predicted",
+      "size": "large",
+      "ttfbMs": 203.5999999642372,
+      "loadMs": 2130.5,
+      "delivery": "",
+      "prefetched": 0,
+      "destinationBodyBytes": 167547,
+      "unusedPrefetchBodyBytes": 0,
+      "destinationResponses": [
+        {
+          "path": "/arc-bench-large-control-predicted/",
+          "purpose": "navigation",
+          "bytes": 167547,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        }
+      ],
+      "documents": [
+        {
+          "path": "/arc-bench-large-control-source/",
+          "purpose": "navigation",
+          "bytes": 69439,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        },
+        {
+          "path": "/arc-bench-large-control-predicted/",
+          "purpose": "navigation",
+          "bytes": 167547,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        }
+      ]
+    },
+    {
+      "pair": 3,
+      "arm": "treatment",
+      "destination": "predicted",
+      "size": "large",
+      "ttfbMs": 33.5,
+      "loadMs": 1030.300000011921,
+      "delivery": "navigational-prefetch",
+      "prefetched": 1,
+      "destinationBodyBytes": 167561,
+      "unusedPrefetchBodyBytes": 0,
+      "destinationResponses": [
+        {
+          "path": "/arc-bench-large-treatment-predicted/",
+          "purpose": "prefetch",
+          "bytes": 167561,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        }
+      ],
+      "documents": [
+        {
+          "path": "/arc-bench-large-treatment-source/",
+          "purpose": "navigation",
+          "bytes": 69899,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        },
+        {
+          "path": "/arc-bench-large-treatment-predicted/",
+          "purpose": "prefetch",
+          "bytes": 167561,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        }
+      ]
+    },
+    {
+      "pair": 3,
+      "arm": "control",
+      "destination": "alternative",
+      "size": "large",
+      "ttfbMs": 155.5,
+      "loadMs": 1238.699999988079,
+      "delivery": "",
+      "prefetched": 0,
+      "destinationBodyBytes": 167561,
+      "unusedPrefetchBodyBytes": 0,
+      "destinationResponses": [
+        {
+          "path": "/arc-bench-large-control-alternative/",
+          "purpose": "navigation",
+          "bytes": 167561,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        }
+      ],
+      "documents": [
+        {
+          "path": "/arc-bench-large-control-source/",
+          "purpose": "navigation",
+          "bytes": 69439,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        },
+        {
+          "path": "/arc-bench-large-control-alternative/",
+          "purpose": "navigation",
+          "bytes": 167561,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        }
+      ]
+    },
+    {
+      "pair": 3,
+      "arm": "treatment",
+      "destination": "alternative",
+      "size": "large",
+      "ttfbMs": 152.9000000357628,
+      "loadMs": 1317.7000000476837,
+      "delivery": "",
+      "prefetched": 1,
+      "destinationBodyBytes": 334942,
+      "unusedPrefetchBodyBytes": 167561,
+      "destinationResponses": [
+        {
+          "path": "/arc-bench-large-treatment-predicted/",
+          "purpose": "prefetch",
+          "bytes": 167561,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        },
+        {
+          "path": "/arc-bench-large-treatment-alternative/",
+          "purpose": "navigation",
+          "bytes": 167381,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        }
+      ],
+      "documents": [
+        {
+          "path": "/arc-bench-large-treatment-source/",
+          "purpose": "navigation",
+          "bytes": 69899,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        },
+        {
+          "path": "/arc-bench-large-treatment-predicted/",
+          "purpose": "prefetch",
+          "bytes": 167561,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        },
+        {
+          "path": "/arc-bench-large-treatment-alternative/",
+          "purpose": "navigation",
+          "bytes": 167381,
+          "status": 200,
+          "done": true,
+          "cache": "HIT (advcache)",
+          "early": "HIT",
+          "encoding": "identity"
+        }
+      ]
+    }
+  ]
+}

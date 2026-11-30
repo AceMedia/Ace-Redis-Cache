@@ -1405,6 +1405,11 @@ class AceRedisCache {
                     }
                 } catch (\Throwable $t) {}
                 $this->publish_page_freshness($cache_key);
+                // A background refresh replaced the stored copy: clear the same page in a Varnish
+                // in front, which otherwise keeps serving the copy it already had.
+                if (!$li && (!empty($_SERVER['HTTP_X_ACEREDIS_PRIME']) || !empty($_SERVER['HTTP_X_ACEREDIS_SITEMAP_PRIME']) || !empty($_SERVER['HTTP_X_ACEREDIS_REFRESH']))) {
+                    VarnishBridge::refreshed((string) ($_SERVER['REQUEST_URI'] ?? ''));
+                }
             } elseif ($skip_cache && defined('WP_DEBUG') && WP_DEBUG) {
                 $content .= "\n<!-- AceRedisCache: page_cache=SKIP host={$req_host} reason=" . ($skip_cache_reason ?: 'mismatch') . " -->";
             } elseif ($is_first_pass && defined('WP_DEBUG') && WP_DEBUG) {

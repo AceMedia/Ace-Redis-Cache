@@ -37,6 +37,20 @@ class VarnishBridgeTest extends TestCase {
         $this->assertFalse($this->pathMatches('/a.b+c/', '/axbbc/'));
     }
 
+    public function testARefreshedRequestUriBansThatPageAndItsQueryVariants() {
+        // refreshed() bans by the path of the request it was given.
+        foreach (['/whats-on/?v=1', '/whats-on'] as $uri) {
+            $this->assertSame(VarnishBridge::path_regex('/whats-on/'), VarnishBridge::path_regex($uri), $uri);
+        }
+        $this->assertTrue($this->pathMatches('/whats-on/?v=1', '/whats-on/'));
+        $this->assertFalse($this->pathMatches('/whats-on/?v=1', '/whats-on/tonight/'));
+    }
+
+    public function testARefreshWithNoUsablePathBansNothing() {
+        $this->assertFalse(VarnishBridge::refreshed(''));
+        $this->assertFalse(VarnishBridge::refreshed("/a\r\nX: y"));
+    }
+
     public function testUnsafePathsAreRejected() {
         $this->assertNull(VarnishBridge::path_regex("/a b/"));
         $this->assertNull(VarnishBridge::path_regex("/a\r\nX: y"));

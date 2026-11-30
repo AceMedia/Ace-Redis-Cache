@@ -9,7 +9,8 @@
  * Config (wp-config.php):
  *   ACEREDIS_VARNISH       true | false | 'auto' (default 'auto')
  *   ACEREDIS_VARNISH_HOST  'host:port' (default '127.0.0.1:6081')
- * Filters: aceredis_varnish_enabled, aceredis_varnish_hosts (Host headers to ban for).
+ * Filters: aceredis_varnish_enabled, aceredis_varnish_hosts (Host headers to ban for),
+ *          aceredis_varnish_ban_on_refresh (false keeps Varnish's copy after a background refresh).
  *
  * The VCL turns `PURGE <regex>` into `ban(req.http.host == <host> && req.url ~ <regex>)`,
  * so the request-target is sent raw (an HTTP client would prefix it with "/").
@@ -50,6 +51,29 @@ class VarnishBridge {
                 self::queue($regex);
             }
         }
+    }
+
+    /**
+     * A background refresh has just replaced the stored copy of one page. Varnish still holds
+     * the copy it fetched earlier and would keep serving it until its own lifetime ran out, so
+     * the refresh reached nobody for up to that long. Ban that page there now.
+     *
+     * Sent at once, not at shutdown: the page is stored from the output buffer, which can be
+     * flushed after the shutdown hook has run.
+     *
+     * @param string $request_uri The refreshed request's URI (path, with or without a query).
+     * @return bool True when at least one ban was accepted.
+     */
+    public static function refreshed($request_uri) {
+        $regex = self::path_regex((string) $request_uri);
+        if ($regex === null || !apply_filters('aceredis_varnish_ban_on_refresh', true, (string) $request_uri) || !self::enabled()) {
+            return false;
+        }
+        $sent = false;
+        foreach (self::hosts() as $host) {
+            $sent = self::send($host, $regex) || $sent;
+        }
+        return $sent;
     }
 
     /** Ban every URL for this site. */

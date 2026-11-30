@@ -20,6 +20,8 @@ class Admin_CLI {
             \WP_CLI::add_command('aceredis enable', [__CLASS__, 'cmd_enable']);
             \WP_CLI::add_command('aceredis disable', [__CLASS__, 'cmd_disable']);
             \WP_CLI::add_command('aceredis settings', [__CLASS__, 'cmd_settings']);
+            \WP_CLI::add_command('aceredis varnish', [VarnishBridge::class, 'cli']);
+            \WP_CLI::add_command('aceredis opcache', [OpcacheHelper::class, 'cli']);
         }
     }
 

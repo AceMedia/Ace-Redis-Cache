@@ -11,6 +11,10 @@
 // Import SaveBar component
 import SaveBar from './components/SaveBar.js';
 import { settingsSaveError } from './components/settings-save-error.js';
+import { initRedisHealth } from './components/redis-health.js';
+import { initOpcachePanel } from './components/opcache-panel.js';
+import { initVarnishPanel } from './components/varnish-panel.js';
+import { initCloudflarePanel } from './components/cloudflare-panel.js';
 
 (function($) {
     'use strict';
@@ -49,6 +53,11 @@ import { settingsSaveError } from './components/settings-save-error.js';
             this.initManagedPlugins();
             this.initTransientHealth();
             this.initHealthActions();
+            // Panels that live in their own modules. Each does nothing when its markup is absent.
+            initRedisHealth($);
+            initOpcachePanel($);
+            initVarnishPanel($);
+            initCloudflarePanel($);
         }
 
         // Toggle UI based on Enable Cache switch

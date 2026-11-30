@@ -87,6 +87,12 @@ class SiteHealth {
                 $problems[] = __("advanced-cache.php is installed but WordPress will not load it until wp-config.php has define('WP_CACHE', true);", 'ace-redis-cache');
             }
         }
+        // The page cache drop-in runs before WordPress and only knows wp-config constants.
+        $hint = ($enabled && !empty($settings['enable_page_cache'])) ? ConnectionSettings::dropin_constants_hint($settings) : [];
+        if ($hint) {
+            $status = 'recommended';
+            $problems[] = __('The page cache drop-in cannot read the connection settings. For it to connect the same way as the plugin, add these lines to wp-config.php:', 'ace-redis-cache') . ' ' . implode(' ', $hint);
+        }
         if (!$problems) {
             return self::result('dropins', 'good', __('Cache drop-ins are in order', 'ace-redis-cache'), __('Each drop-in the settings ask for is installed and matches this version of the plugin.', 'ace-redis-cache'));
         }

@@ -59,7 +59,7 @@ namespace AceMedia\RedisCache {
     class BlockCache { public static function sanitize_settings($settings) { return []; } }
 }
 namespace {
-    foreach (['class-logger.php','class-redis-connection.php','class-managed-file.php','class-managed-cache-rules.php','class-settings-store.php','class-ace-redis-cache.php','class-admin-ajax.php','class-api_handler.php'] as $name) require dirname(__DIR__) . '/' . ($name === 'class-admin-ajax.php' ? 'admin' : 'includes') . '/' . $name;
+    foreach (['class-logger.php','class-connection-settings.php','class-redis-connection.php','class-edge-headers.php','class-varnish-bridge.php','class-cloudflare-purge.php','class-settings-extras.php','class-managed-file.php','class-managed-cache-rules.php','class-settings-store.php','class-ace-redis-cache.php','class-admin-ajax.php','class-api_handler.php'] as $name) require dirname(__DIR__) . '/' . ($name === 'class-admin-ajax.php' ? 'admin' : 'includes') . '/' . $name;
     $plugin = (new \ReflectionClass(\AceMedia\RedisCache\AceRedisCache::class))->newInstanceWithoutConstructor();
     $checks = 0; $path = $fixture_root . '/site/.htaccess'; $lock = $fixture_root . '/site/.ace-rc-htaccess.lock'; $foreign = $fixture_root . '/foreign';
     file_put_contents($path, "# unrelated Apache rules\n"); file_put_contents($foreign, 'foreign');

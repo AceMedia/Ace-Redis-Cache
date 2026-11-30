@@ -4,7 +4,7 @@ Tags: cache, redis, performance, object cache, page cache
 Requires at least: 5.0
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 0.10.5
+Stable tag: 0.10.6
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -67,7 +67,7 @@ The `X-AceRedisCache` response header says. A page served from the cache is `HIT
 
 `MISS` with a reason means the page was rendered but not stored:
 
-* `first_view`: with the transient cache off, a page is stored on its second view.
+* `first_view`: the site has asked for pages to be stored on their second view (the `aceredis_enable_first_pass_skip` filter), or the post was saved a moment ago.
 * `empty_main`: the main content did not render.
 * `empty_body`: the response had no body.
 * `is_404`, `status_not_200`, `is_search`, `is_feed`: not a normal page.
@@ -118,7 +118,47 @@ The object cache keeps a fixed list of groups in Redis. From a plugin or mu-plug
 
 `aceredis_add_write_through_groups()` does the same for groups whose writes must reach Redis from signed-in and editing requests too. Both exist only while this plugin's object-cache.php is the object cache, so keep the `function_exists()` check.
 
+= My Redis server needs a username, a socket or a different database. How do I set that? =
+
+Open the connection settings and fill in the username, the Unix socket path or the database number, then save. The plugin tests the connection first and tells you which part failed if it cannot connect. A key prefix can be set there too, to keep the object caches of two installs on one Redis database apart. The page cache drop-in runs before WordPress and cannot read the settings, so if you use the page cache add the matching constants to wp-config.php as well (`ACEREDIS_USERNAME`, `ACEREDIS_SOCKET`, `ACEREDIS_DB` and so on); the settings screen and Site Health list the exact lines. Any constant you define takes priority over the setting.
+
+= What does the Redis Health panel tell me? =
+
+It shows how often Redis finds what it is asked for, how much memory is used against the server's limit, how many keys Redis has had to evict, and which eviction policy is set. It warns you when the policy would refuse writes once memory is full or throw keys away at random, and when memory is nearly full or evictions are climbing. It also counts this site's cached pages in small background steps, so it never blocks Redis. Some managed Redis services do not allow the INFO or CONFIG commands. The panel then says those figures are not available and caching carries on as normal.
+
+= Why does clearing OPcache from the command line not change my site? =
+
+PHP on the command line keeps its own OPcache, separate from the one your web server uses. `wp aceredis opcache flush` and `wp aceredis opcache warm` therefore send a short-lived signed request to your own site, so the web server does the work. Turn on OPcache Helpers in the settings first. With that setting on, the plugin also drops changed files from OPcache after a plugin, theme, core or translation update, and the Diagnostics tab shows whether OPcache is full and which php.ini setting to raise. Only code inside this site is ever invalidated, so a shared copy of WordPress or another site's files are left alone.
+
+= Does it work with Varnish? =
+
+Yes. When a page is cleared from the page cache the same page is banned in Varnish, and clearing the whole cache bans the whole site. By default the plugin looks for Varnish on 127.0.0.1:6081 and does nothing if it is not there. On the Caching tab you can switch this on or off, add up to ten server addresses, run a test and flush Varnish; `wp aceredis varnish status|test|flush` does the same. Your Varnish must be configured to accept PURGE requests from the web server: the plugin never changes server configuration. The `ACEREDIS_VARNISH` and `ACEREDIS_VARNISH_HOST` constants in wp-config.php win over the settings.
+
+= Can I purge my CDN or proxy by tag? =
+
+Yes. Turn on Cache tag headers and every cached page is sent with `Cache-Tag` and `Surrogate-Key` headers naming the post, its type, its terms and its author, or for a listing the archive and each post it shows, plus one tag for the whole site. When a post changes, the plugin fires the `aceredis_cache_tags_invalidated` action with the tags for that post and the listings that may show it, so an integration can purge exactly those. Tags start with a short code for the site, so two sites behind one edge cache never share a tag. A separate switch sends `CDN-Cache-Control` with the shared lifetime. Both are off by default and neither contacts an outside service.
+
+= Does the plugin clear Cloudflare's cache? =
+
+Only if you ask it to. In the Cloudflare section of the Caching tab, switch the integration on and enter your zone ID and an API token that has the Cache Purge permission for that zone (add Zone Read if you want the Test button to confirm the zone). From then on, whenever the plugin invalidates pages it asks Cloudflare to purge the same URLs, or the same cache tags when cache tag headers are on, and a full clear purges everything Cloudflare holds for your hostname. It never purges the whole zone unless you allow it with a filter, because a zone can hold other sites. Nothing is sent to Cloudflare while the integration is switched off.
+
+= Can AI agents manage the cache? =
+
+On WordPress 6.9 and later the plugin registers four abilities: check the cache status, flush the cache, purge pages and refresh pages in place. Only users who can manage the plugin's settings can run them. They are not offered to AI agents unless you turn that on by adding `add_filter( 'aceredis_abilities_expose_to_agents', '__return_true' );` to your site. Even then each request must come from a user with permission to manage the cache, and the Redis host and port are never included in the status report.
+
 == Changelog ==
+
+= 0.10.6 =
+* A page is now stored the first time it is viewed, so the second view is a hit. Before, with the transient cache off, a page was only stored on its second view. Return true from the `aceredis_enable_first_pass_skip` filter for the old behaviour.
+* New connection settings: Redis ACL username, Unix socket path, database number and an object cache key prefix. The connection test and the test run on save use all of them and say whether the socket, the sign in or the database was the part that failed. New `ACEREDIS_USERNAME` and `ACEREDIS_PREFIX` constants; constants still win over settings.
+* New Redis Health panel on the Diagnostics tab: hit ratios, memory against the server's limit, evicted keys, the eviction policy with a plain warning when it is unsuitable for a cache, and this site's page count, counted in the background with SCAN.
+* OPcache, behind the existing OPcache Helpers setting: a health panel with plain advice, automatic invalidation of changed files after plugin, theme, core and translation updates, a background warm of the active theme and plugins, and `wp aceredis opcache status|flush|warm`, which act on the web server's OPcache.
+* Varnish now has settings: on, off or automatic, one or more servers, a test, the last purge result for each server and a flush, on the settings screen and as `wp aceredis varnish status|test|flush`.
+* Optional edge cache headers, off by default: `CDN-Cache-Control`, and `Cache-Tag` and `Surrogate-Key` headers on every cached page, with the tags for a changed post passed to the new `aceredis_cache_tags_invalidated` action.
+* Optional Cloudflare integration, off by default. With your own API token and zone ID, pages the plugin invalidates are also purged at Cloudflare after the response has been sent. A full clear purges your hostname only. See External services below.
+* On WordPress 6.9 and later the cache status, flush, purge and refresh operations are registered as abilities.
+* After an update or a deploy the plugin now refreshes its own drop-ins on the first request of any kind. Before, they stayed on the previous version until an administrator visited wp-admin.
+* The `aceredis_dynamic_block_patterns` filter now runs when the Block Exclusions setting is empty, so a block can be kept live from code alone.
 
 = 0.10.5 =
 * New WP-CLI commands: `status`, `flush`, `purge`, `warm`, `dropin`, `enable`, `disable` and `settings export|import`. See the FAQ.
@@ -252,5 +292,9 @@ Full-page caching and standalone HTML minification require WordPress 6.9 or late
 Redis or Valkey is an administrator-configured cache service. ARC sends cache keys and the data being cached (which may include site content and WordPress object data) to the host and database you configure while caching is enabled. Install the PHP Redis extension before enabling a connection. No hosted Redis account is supplied or selected by this plugin. If using a hosted service, consult your chosen provider's terms and privacy policy before enabling it.
 
 Optional Varnish integration sends purge requests containing site hosts and URL patterns when cached content changes. By default it detects a local proxy at 127.0.0.1:6081; an administrator can override that address with ACEREDIS_VARNISH_HOST or disable integration with ACEREDIS_VARNISH=false. No remote proxy is selected automatically. Same-site warming requests public URLs on this site's configured address when enabled; it does not send content to an ARC-operated service. ARC has no telemetry and unconfigured activation does not contact an external service.
+
+Cloudflare (optional, off by default). This plugin can ask Cloudflare to clear its cached copies of your pages when the plugin clears its own. Nothing is sent to Cloudflare unless you switch the integration on in the settings and supply your own API token and zone ID. When it is switched on, the plugin sends requests to the Cloudflare API at https://api.cloudflare.com/client/v4/. When pages are invalidated (for example when a post is published, updated or deleted) it sends your zone ID, your API token and the list of page URLs on your site that were invalidated, or the cache tags that were invalidated if cache tag headers are switched on. When the whole page cache is cleared it sends your zone ID, your API token and your site's hostname, so Cloudflare clears what it holds for that hostname; it never asks Cloudflare to clear the whole zone unless you allow that with the `aceredis_cloudflare_allow_purge_everything` filter. When you press the Test button it sends your zone ID and your API token in two read-only requests that check the zone and the token. The requests are sent from your server after the page has been delivered. No visitor data, cookies, personal data or page content are sent. The token is stored in your site's database with the other plugin settings, or you can keep it out of the database by defining `ACEREDIS_CLOUDFLARE_TOKEN` and `ACEREDIS_CLOUDFLARE_ZONE` in wp-config.php. This service is provided by Cloudflare, Inc.: terms of service https://www.cloudflare.com/terms/ and privacy policy https://www.cloudflare.com/privacypolicy/.
+
+OPcache command line commands send a signed request to this site's own address, so that the web server acts on its own OPcache. Nothing is sent anywhere else.
 
 JavaScript and CSS sources are included under assets/src. The source repository includes package.json and webpack.config.js for rebuilding the distributed assets with npm ci and npm run build.

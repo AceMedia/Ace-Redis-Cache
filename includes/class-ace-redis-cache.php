@@ -317,6 +317,10 @@ class AceRedisCache {
             $this->settings['ttl_object'] = (int) $this->settings['ttl'];
         }
 
+        // Settings that live in their own classes (connection options, edge headers, Varnish,
+        // Cloudflare): fill in any that this site has never saved.
+        $this->settings = (array) $this->settings + SettingsExtras::defaults();
+
         // Emergency off switch (#50): run as if the cache were switched off, without touching
         // the saved settings, which the settings screen still shows.
         if (self::is_switched_off()) {
@@ -423,6 +427,8 @@ class AceRedisCache {
      */
     private function setup_hooks() {
         SiteHealth::boot();
+        // Cache operations as WordPress abilities (6.9 and later; does nothing before that).
+        Abilities::boot();
         if ($this->switched_off) {
             // Off switch: the settings screen and its notices, nothing else.
             add_action('admin_notices', [$this, 'show_switched_off_notice']);
@@ -434,7 +440,19 @@ class AceRedisCache {
             return;
         }
         // Keep a Varnish in front of the site in step with page-cache purges (no-op without one).
+        VarnishBridge::configure((array) $this->settings);
         VarnishBridge::boot();
+        // Optional Cloudflare purge: does nothing unless switched on with a token and a zone.
+        CloudflarePurge::configure((array) $this->settings);
+        CloudflarePurge::boot();
+        // OPcache: drop changed files after an update, and the background warm. Both check the
+        // OPcache helpers setting themselves.
+        add_action('upgrader_process_complete', [OpcacheHelper::class, 'on_upgrader_complete'], 10, 2);
+        add_action('aceredis_opcache_warm', [OpcacheHelper::class, 'run_warm_cron']);
+        // A full clear or a soft purge of the whole site: pass the site's cache tag on.
+        $edge_site = function () { EdgeHeaders::on_site_invalidated((array) $this->settings); };
+        add_action('aceredis_cache_cleared', $edge_site, 20, 0);
+        add_action('aceredis_page_epoch_bumped', $edge_site, 20, 0);
         // Block HTML cache (off unless enabled in settings or by ACEREDIS_BLOCK_CACHE).
         BlockCache::boot($this, $this->cache_manager, (array) $this->settings);
 
@@ -481,6 +499,7 @@ class AceRedisCache {
         // not writable). Without this the object cache silently never activates.
         add_action('admin_notices', [$this, 'show_dropin_error_notice']);
         add_action('admin_init', [$this, 'upgrade_managed_dropins']);
+        add_action('init', [$this, 'upgrade_dropins_after_update'], 1);
 
         // Setup component hooks (only if components are initialized)
         if (is_admin()) {
@@ -519,6 +538,9 @@ class AceRedisCache {
             $this->setup_caching_hooks();
             // Say why a page is not being cached (#54), once WordPress knows this is a page.
             add_action('send_headers', [$this, 'send_bypass_reason_header'], 0);
+            if (!empty($this->settings['enable_page_cache'])) {
+                add_action('shutdown', [$this, 'flush_health_counters'], 5);
+            }
         }
     }
 
@@ -606,6 +628,55 @@ class AceRedisCache {
         }
         $stored_at = (int) $marker;
         return ['stored_at' => $stored_at, 'etag' => self::page_etag($cache_key, $stored_at)];
+    }
+
+    /**
+     * Keep a page's edge cache headers beside it, so every later hit (from WordPress or from
+     * the drop-in, which has no query to work the tags out from) sends the same ones. With
+     * nothing to store the key is removed, so switching the headers off stops them at once.
+     */
+    private function store_edge_headers($cache_key, array $lines) {
+        try {
+            $redis = $this->cache_manager ? $this->cache_manager->get_raw_client() : null;
+            if (!$redis) {
+                return;
+            }
+            if ($lines) {
+                $redis->rawCommand('SET', EdgeHeaders::store_key($cache_key), EdgeHeaders::encode($lines), 'EX', (string) $this->page_cache_physical_ttl());
+            } else {
+                $redis->rawCommand('DEL', EdgeHeaders::store_key($cache_key));
+            }
+        } catch (\Throwable $t) {
+        }
+    }
+
+    /** On a hit: send the edge cache headers stored with the page, when the site uses them. */
+    private function send_stored_edge_headers($cache_key) {
+        if (!EdgeHeaders::is_active((array) $this->settings)) {
+            return;
+        }
+        try {
+            $redis = $this->cache_manager ? $this->cache_manager->get_raw_client() : null;
+            $raw = $redis ? $redis->rawCommand('GET', EdgeHeaders::store_key($cache_key)) : false;
+        } catch (\Throwable $t) {
+            return;
+        }
+        if (is_string($raw) && $raw !== '') {
+            EdgeHeaders::send(EdgeHeaders::decode($raw));
+        }
+    }
+
+    /** At shutdown: write this request's page cache hit or miss for the Redis health panel. */
+    public function flush_health_counters() {
+        // Never open a Redis connection just to find there is nothing to count: most requests
+        // (wp-admin, REST, WP-CLI, cron) record no page result.
+        if (!$this->cache_manager || !RedisHealth::has_pending() || !apply_filters('aceredis_health_count_pages', true)) {
+            return;
+        }
+        try {
+            RedisHealth::flush_counters($this->cache_manager->get_raw_client(), RedisHealth::site_host());
+        } catch (\Throwable $t) {
+        }
     }
 
     /** Weak, so the compressed and plain copies of one stored page share it. */
@@ -1439,6 +1510,8 @@ class AceRedisCache {
             if (!headers_sent()) {
                 header('X-AceRedisCache: HIT-COMPRESSED');
                 $this->emit_browser_cache_headers('hit', $cache_key);
+                $this->send_stored_edge_headers($cache_key);
+                RedisHealth::record_page_result('hit');
                 $not_modified = $this->maybe_send_not_modified($cache_key);
             }
             $this->maybe_trigger_swr_refresh($cache_key);
@@ -1484,6 +1557,8 @@ class AceRedisCache {
                 header('X-AceRedisCache: HIT');
                 // WordPress already sent no-cache headers for a signed-in visitor; keep them.
                 if (!$li) $this->emit_browser_cache_headers('hit', $cache_key);
+                if (!$li) { $this->send_stored_edge_headers($cache_key); }
+                RedisHealth::record_page_result('hit');
                 if ($this->dynamic_microcache_enabled) {
                     header('X-AceRedisCache-Dynamic-MicroHits: ' . $this->dynamic_microcache_hits);
                 }
@@ -1538,10 +1613,13 @@ class AceRedisCache {
                 'is_ip' => $is_ip,
                 'host_mismatch' => $host_mismatch,
             ]);
-            // Two-phase warm up: when transient/object cache layer is disabled, avoid storing the very first
-            // render for a given path so late-emitted styles / block support attributes are stabilized by the
-            // second view. This prevents capturing an incompletely styled DOM (observed when transient caching off).
-            $warm_gate_enabled = apply_filters('aceredis_enable_first_pass_skip', empty($this->settings['enable_transient_cache']), $cache_key, $this->settings);
+            // Store on first view. Until 0.10.6 a page was only stored on its second view when the
+            // transient cache was off, from the days before WordPress's own response buffer, when
+            // a first render could be captured with late styles missing. The first and second
+            // renders are now byte for byte the same (checked on block and classic themes), so
+            // the wait only cost every page an extra uncached view. A site that still wants it
+            // returns true from this filter.
+            $warm_gate_enabled = apply_filters('aceredis_enable_first_pass_skip', false, $cache_key, $this->settings);
             $is_first_pass = false;
             if ($warm_gate_enabled) {
                 $path = $_SERVER['REQUEST_URI'] ?? '/';
@@ -1612,6 +1690,12 @@ class AceRedisCache {
                 $store_block_reason = $li_block_reason;
             }
 
+            // Edge cache headers (CDN-Cache-Control and cache tags), only for a guest page that
+            // will be stored. Empty unless the site has switched them on.
+            $edge_lines = (!$li && !$skip_cache && !$is_first_pass && $store_block_reason === null)
+                ? EdgeHeaders::lines_for_query($GLOBALS['wp_query'] ?? null, (array) $this->settings, EdgeHeaders::shared_max_age((array) $this->settings))
+                : [];
+
             // Cache the content with intelligent minification handling
             if (!$skip_cache && !$is_first_pass && !$has_local_dev_refs && $store_block_reason === null && !empty($content) && $this->register_page_cache_path() && $this->register_singular_cache_path()) {
                 $this->cache_manager->set_with_minification($cache_key, $cache_version, $this->minification, $this->page_cache_physical_ttl());
@@ -1623,6 +1707,7 @@ class AceRedisCache {
                     }
                 } catch (\Throwable $t) {}
                 $this->publish_page_freshness($cache_key);
+                if (!$li) { $this->store_edge_headers($cache_key, $edge_lines); }
                 // A background refresh replaced the stored copy: clear the same page in a Varnish
                 // in front, which otherwise keeps serving the copy it already had.
                 if (!$li && (!empty($_SERVER['HTTP_X_ACEREDIS_PRIME']) || !empty($_SERVER['HTTP_X_ACEREDIS_SITEMAP_PRIME']) || !empty($_SERVER['HTTP_X_ACEREDIS_REFRESH']))) {
@@ -1679,6 +1764,9 @@ class AceRedisCache {
                 }
                 $redis_down = $this->redis_connection && $this->redis_connection->is_unavailable();
                 $this->send_cache_status($redis_down ? 'BYPASS' : 'MISS', $redis_down ? 'redis_unavailable' : $miss_reason);
+                // The fresh render carries its tags but not the shared lifetime (it is sent no-cache).
+                EdgeHeaders::send(EdgeHeaders::without_lifetime($edge_lines));
+                if (!$redis_down) { RedisHealth::record_page_result('miss'); }
                 if ($li && $store_block_reason !== null) header('X-AceRedisCache-Skip: ' . $store_block_reason);
                 if (!$li && $store_block_reason !== 'private_response' && $store_block_reason !== 'protected_post') $this->emit_browser_cache_headers('miss', $cache_key);
             }
@@ -2166,9 +2254,10 @@ class AceRedisCache {
                 $patterns[] = $line;
             }
         }
-        // Early exit if no patterns
+        // The filter runs even when the setting names no block, so a site can keep a block live
+        // from code alone.
+        $patterns = (array) apply_filters('aceredis_dynamic_block_patterns', array_unique($patterns), $this->settings);
         if (empty($patterns)) return;
-        $patterns = apply_filters('aceredis_dynamic_block_patterns', array_unique($patterns), $this->settings);
         $this->dynamic_placeholder_patterns = $patterns;
         $this->dynamic_placeholder_regexes = $this->compile_dynamic_placeholder_regexes($patterns);
         $this->dynamic_placeholder_limit = (int) apply_filters('aceredis_dynamic_placeholder_limit', $this->dynamic_placeholder_limit, $this->settings);
@@ -2863,6 +2952,8 @@ class AceRedisCache {
         if (isset($processed[$post_id])) {
             return; // already handled this post in current request (prevents double from status + save_post)
         }
+        // Cache tags for this post, for anything that purges an edge cache by tag.
+        EdgeHeaders::on_post_invalidated($post_id, (array) $this->settings);
         $this->purge_recorded_post_paths($post_id);
         $permalink = get_permalink($post_id);
         if (!$permalink) return;
@@ -5409,6 +5500,31 @@ class AceRedisCache {
         // A version-only update preserves installed state even if old saved flags drifted.
         // Failed writes are retried on the next administrator request.
         if ($ok) SettingsStore::update('aceredis_dropin_version', ACEREDIS_CACHE_VERSION);
+    }
+
+    /**
+     * The plugin's files changed version (an update, or a deploy that replaced them) but the
+     * drop-ins in wp-content are still the previous version's. Refresh the ones that are ours
+     * on the first request of any kind, WP-CLI included: a site updated by a deploy may not
+     * see an administrator in wp-admin for days, and until 0.10.6 that was the only trigger.
+     * Never installs a missing drop-in and never touches one that belongs to something else.
+     * A failed write waits ten minutes before the next attempt.
+     */
+    public function upgrade_dropins_after_update() {
+        if (!defined('ACEREDIS_CACHE_VERSION') || SettingsStore::get('aceredis_dropin_version') === ACEREDIS_CACHE_VERSION) {
+            return;
+        }
+        if (get_transient('aceredis_dropin_upgrade_wait')) {
+            return;
+        }
+        // One request does the work; the others carry on with the drop-ins they have.
+        set_transient('aceredis_dropin_upgrade_wait', 1, MINUTE_IN_SECONDS);
+        if (DropinManager::refresh_existing($this->plugin_path, WP_CONTENT_DIR)) {
+            SettingsStore::update('aceredis_dropin_version', ACEREDIS_CACHE_VERSION);
+            delete_transient('aceredis_dropin_upgrade_wait');
+        } else {
+            set_transient('aceredis_dropin_upgrade_wait', 1, 10 * MINUTE_IN_SECONDS);
+        }
     }
 
     private function maybe_manage_dropin() {

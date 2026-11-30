@@ -18,6 +18,11 @@ namespace AceMedia\RedisCache;
 
 if (!defined('ABSPATH')) exit;
 
+// This file is also loaded on its own (before the autoloader, and by the command line tools).
+if (!class_exists(__NAMESPACE__ . '\\ConnectionSettings', false)) {
+    require_once __DIR__ . '/class-connection-settings.php';
+}
+
 class RedisConnection {
     
     private $redis;
@@ -135,7 +140,25 @@ class RedisConnection {
                     $connect_params[] = $context_options;
                 }
                 
-                if (!call_user_func_array([$this->redis, $connect_method], $connect_params)) {
+                // Username, socket and database: the setting, unless its constant is defined.
+                $target = ConnectionSettings::effective($this->settings);
+
+                // A configured socket is tried first, as both drop-ins do; when it cannot be
+                // read or does not answer, fall back to the host and port.
+                $connected = false;
+                $socket = ConnectionSettings::page_store_socket($this->settings);
+                if ($socket !== '' && @is_readable($socket)) {
+                    try {
+                        $connected = (bool) @$this->redis->connect($socket, 0, $timeout, $this->persistent_id, $retry_interval, $read_timeout);
+                    } catch (\Throwable $t) {
+                        $connected = false;
+                    }
+                    if (!$connected) {
+                        try { $this->redis->close(); } catch (\Throwable $t) { /* never opened */ }
+                    }
+                }
+
+                if (!$connected && !call_user_func_array([$this->redis, $connect_method], $connect_params)) {
                     $this->record_redis_issue();
                     return $this->connect_failed();
                 }
@@ -166,9 +189,10 @@ class RedisConnection {
                     // Non-fatal if the option is unsupported.
                 }
 
-                // Authenticate if password is provided
-                if (!empty($this->settings['password'])) {
-                    if (!$this->redis->auth($this->settings['password'])) {
+                // Authenticate: username and password when an ACL username is set, else the
+                // password alone when there is one.
+                if ($target['username'] !== '' || !empty($this->settings['password'])) {
+                    if (!ConnectionSettings::authenticate($this->redis, $target['username'], $this->settings['password'] ?? '')) {
                         $this->record_redis_issue();
                         $this->redis = null;
                         $this->unavailable = true;
@@ -180,7 +204,7 @@ class RedisConnection {
                 // is canonical so this page-cache connection, the object-cache drop-in, and
                 // advanced-cache all land in the SAME database for this site; the settings value is a
                 // fallback for admin/CLI contexts. DB 0 = shared default (no SELECT needed).
-                $aceredis_db = defined('ACEREDIS_DB') ? (int) ACEREDIS_DB : (int) ($this->settings['database'] ?? 0);
+                $aceredis_db = (int) $target['database'];
                 if ($aceredis_db > 0) {
                     try { $this->redis->select($aceredis_db); } catch (\Throwable $t) { /* stays on db0 */ }
                 }
@@ -252,6 +276,14 @@ class RedisConnection {
         if (OutageMarker::pending('object')) {
             $ours = function_exists('wp_using_ext_object_cache') && wp_using_ext_object_cache()
                 && isset($GLOBALS['wp_object_cache']) && method_exists($GLOBALS['wp_object_cache'], 'purge_stale_generations');
+            // Our drop-in may be on disk without being loaded in this process: activation
+            // installs it part way through a request. The marker is then for the next request
+            // to act on, so it must stay.
+            if (!$ours && defined('WP_CONTENT_DIR')) {
+                $dropin = WP_CONTENT_DIR . '/object-cache.php';
+                $contents = (is_file($dropin) && !is_link($dropin)) ? @file_get_contents($dropin, false, null, 0, 2048) : false;
+                $ours = is_string($contents) && strpos($contents, 'Ace Redis Cache Drop-In') !== false;
+            }
             if (!$ours) {
                 OutageMarker::recover('object', '__return_true');
             }
@@ -268,7 +300,10 @@ class RedisConnection {
      * cache is switched on or its connection details change; never touches the shared
      * connection, the circuit breaker or the issue counters.
      *
-     * @param array $settings host, port, password, enable_tls.
+     * Reasons: extension_missing, invalid_address, socket, connection_refused, timeout,
+     * authentication, database, no_answer.
+     *
+     * @param array $settings host, port, password, enable_tls, username, socket, database.
      * @return array{ok:bool,reason:string,message:string}
      */
     public static function probe(
@@ -279,26 +314,38 @@ class RedisConnection {
         $port = (int) ($settings['port'] ?? 6379);
         $password = (string) ($settings['password'] ?? '');
         $tls = !empty($settings['enable_tls']);
-        $memo = md5($host . '|' . $port . '|' . $password . '|' . ($tls ? 1 : 0));
+        // Username, socket and database: the setting, unless its constant is defined.
+        $target = ConnectionSettings::effective($settings);
+        $username = $target['username'];
+        $socket = ConnectionSettings::page_store_socket($settings);
+        $database = (int) $target['database'];
+        $memo = md5($host . '|' . $port . '|' . $password . '|' . ($tls ? 1 : 0) . '|' . $username . '|' . $socket . '|' . $database);
         if (isset(self::$probe_results[$memo])) {
             return self::$probe_results[$memo];
         }
-        $where = $host . ':' . $port;
+        $where = $socket !== '' ? $socket : $host . ':' . $port;
         $fail = function ($reason, $message) use ($memo) {
             return self::$probe_results[$memo] = ['ok' => false, 'reason' => $reason, 'message' => $message];
         };
         if (!class_exists('\\Redis', false)) {
             return $fail('extension_missing', 'The PHP Redis extension (phpredis) is not installed on this server, so the cache cannot be switched on. Ask your host to enable php-redis, then save again.');
         }
-        if ($host === '' || $port <= 0) {
+        if ($socket !== '') {
+            if (!@file_exists($socket)) {
+                return $fail('socket', sprintf('There is no Redis socket at %s. Check the path, or clear it to connect by host and port.', $socket));
+            }
+            if (!@is_readable($socket)) {
+                return $fail('socket', sprintf('PHP is not allowed to read the Redis socket at %s. Check its permissions and that the web server user is in the Redis group.', $socket));
+            }
+        } elseif ($host === '' || $port <= 0) {
             return $fail('invalid_address', 'Enter the Redis host and port before switching the cache on.');
         }
         $redis = null;
         try {
             $redis = new \Redis();
             $timeout = defined('ACEREDIS_TIMEOUT') ? max(1.0, (float) ACEREDIS_TIMEOUT) : 2.0;
-            $params = [$host, $port, $timeout, null, 0, $timeout];
-            if ($tls) {
+            $params = $socket !== '' ? [$socket, 0, $timeout, null, 0, $timeout] : [$host, $port, $timeout, null, 0, $timeout];
+            if ($tls && $socket === '') {
                 $params[] = ['stream' => ['verify_peer' => false, 'verify_peer_name' => false]];
             }
             $connected = false;
@@ -312,17 +359,52 @@ class RedisConnection {
                 if (stripos($error, 'timed out') !== false || stripos($error, 'timeout') !== false) {
                     return $fail('timeout', sprintf('The connection to Redis at %s timed out. Check the address and that this server is allowed to reach it.', $where));
                 }
+                if ($socket !== '') {
+                    return $fail('socket', sprintf('Nothing answered on the socket at %s (%s). Check that Redis is running and listening on that socket.', $where, $error !== '' ? $error : 'connection refused'));
+                }
                 return $fail('connection_refused', sprintf('Nothing answered at %s (%s). Check that Redis is running and the host and port are right.', $where, $error !== '' ? $error : 'connection refused'));
             }
-            if ($password !== '') {
+            if ($username !== '' || $password !== '') {
                 $authed = false;
+                $error = '';
                 try {
-                    $authed = (bool) $redis->auth($password);
+                    $authed = ConnectionSettings::authenticate($redis, $username, $password);
+                    if (!$authed) {
+                        $error = (string) $redis->getLastError();
+                    }
                 } catch (\Throwable $e) {
                     $authed = false;
+                    $error = $e->getMessage();
                 }
                 if (!$authed) {
-                    return $fail('authentication', sprintf('Redis at %s did not accept the password.', $where));
+                    if ($username === '') {
+                        return $fail('authentication', sprintf('Redis at %s did not accept the password.', $where));
+                    }
+                    if (stripos($error, 'wrong number of arguments') !== false || stripos($error, 'syntax error') !== false) {
+                        return $fail('authentication', sprintf('Redis at %s does not take a username: usernames need Redis 6 or later. Clear the username to sign in with the password alone.', $where));
+                    }
+                    return $fail('authentication', sprintf('Redis at %s did not accept the username "%s" with that password. Check both, and that the user is switched on in the server\'s ACL.', $where, $username));
+                }
+            }
+            if ($database > 0) {
+                $selected = false;
+                $error = '';
+                try {
+                    $selected = (bool) $redis->select($database);
+                    if (!$selected) {
+                        $error = (string) $redis->getLastError();
+                    }
+                } catch (\Throwable $e) {
+                    $error = $e->getMessage();
+                }
+                if (!$selected) {
+                    if (stripos($error, 'NOAUTH') !== false || stripos($error, 'WRONGPASS') !== false) {
+                        return $fail('authentication', sprintf('Redis at %s needs a password, or did not accept the one given.', $where));
+                    }
+                    if (stripos($error, 'NOPERM') !== false) {
+                        return $fail('database', sprintf('The Redis user is not allowed to use database %d at %s.', $database, $where));
+                    }
+                    return $fail('database', sprintf('Redis at %s would not open database %d%s. Most servers offer databases 0 to 15, and a cluster only has database 0.', $where, $database, $error !== '' ? ' (' . $error . ')' : ''));
                 }
             }
             try {
@@ -352,7 +434,8 @@ class RedisConnection {
 
     /**
      * Should a settings save be refused because Redis does not answer? Tested when the cache
-     * is being switched on, or is on and the host, port, password or TLS setting changes.
+     * is being switched on, or is on and the host, port, password, TLS, username, socket or
+     * database setting changes.
      * define('ACEREDIS_SKIP_CONNECTION_TEST', true) skips it, for hosts where wp-admin cannot
      * reach Redis but the front end workers can.
      *
@@ -373,7 +456,7 @@ class RedisConnection {
         }
         $old = is_array($old) ? $old : [];
         $changed = empty($old['enabled']);
-        foreach (['host' => '127.0.0.1', 'port' => 6379, 'password' => '', 'enable_tls' => 0] as $field => $default) {
+        foreach (['host' => '127.0.0.1', 'port' => 6379, 'password' => '', 'enable_tls' => 0, 'username' => '', 'socket' => '', 'database' => 0] as $field => $default) {
             if ((string) ($old[$field] ?? $default) !== (string) ($new[$field] ?? $default)) {
                 $changed = true;
             }

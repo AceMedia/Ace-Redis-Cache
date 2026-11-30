@@ -23,7 +23,7 @@ class SettingsPorter {
     public static function export($with_password = false) {
         $settings = (array) SettingsStore::get_settings([]);
         if (!$with_password) {
-            unset($settings['password']);
+            unset($settings['password'], $settings['cloudflare_api_token']);
         }
         ksort($settings);
         return [
@@ -66,7 +66,7 @@ class SettingsPorter {
             return new \WP_Error('aceredis_import_invalid', 'That file is not an Ace Redis Cache settings export.');
         }
         $current = (array) SettingsStore::get_settings([]);
-        $known = $current + ['password' => ''];
+        $known = $current + ['password' => ''] + SettingsExtras::defaults();
         $new = $current;
         $changed = [];
         $ignored = [];

@@ -254,6 +254,20 @@ $aceredis_object_dropin_bootstrap = aceredis_dropin_status_bootstrap('object', $
                             <p class="description">Enable TLS encryption (recommended for AWS Valkey/ElastiCache)</p>
                         </div>
                     </div>
+                    <?php
+                    // Username, socket, database and key prefix (each may be taken over by a wp-config constant).
+                    \AceMedia\RedisCache\ConnectionSettings::render_fields((array) $settings, 'rows');
+                    $aceredis_dropin_hint = !empty($settings['enable_page_cache']) ? \AceMedia\RedisCache\ConnectionSettings::dropin_constants_hint((array) $settings) : [];
+                    if ($aceredis_dropin_hint) :
+                    ?>
+                    <div class="setting-row">
+                        <div class="setting-label"><?php esc_html_e('Page cache drop-in', 'ace-redis-cache'); ?></div>
+                        <div class="setting-field">
+                            <p class="description"><?php esc_html_e('The page cache drop-in runs before WordPress and cannot read these settings. For it to connect the same way, add these lines to wp-config.php:', 'ace-redis-cache'); ?></p>
+                            <pre><?php echo esc_html(implode("\n", $aceredis_dropin_hint)); ?></pre>
+                        </div>
+                    </div>
+                    <?php endif; ?>
                 </div>
             </div>
             <?php \AceMedia\RedisCache\AdminAssets::script_file('settings-toggle'); ?>
@@ -759,6 +773,16 @@ location ~* \.(css|js|png|jpg|jpeg|gif|webp|avif|svg|ico|woff|woff2|ttf|eot|otf|
                         </div>
                     </div>
                 </div>
+
+                <h2><?php esc_html_e('Edge and Proxy Caches', 'ace-redis-cache'); ?></h2>
+                <p class="description"><?php esc_html_e('Optional support for caches in front of this site. Everything here is off unless you switch it on.', 'ace-redis-cache'); ?></p>
+                <div class="settings-form">
+                    <?php \AceMedia\RedisCache\EdgeHeaders::render_settings_rows((array) $settings, 'div'); ?>
+                </div>
+                <?php
+                \AceMedia\RedisCache\VarnishBridge::render_settings_section((array) $settings);
+                \AceMedia\RedisCache\CloudflarePurge::render_settings_section((array) $settings);
+                ?>
             </div>
             
             <!-- Exclusions Tab -->
@@ -1044,6 +1068,11 @@ location ~* \.(css|js|png|jpg|jpeg|gif|webp|avif|svg|ico|woff|woff2|ttf|eot|otf|
                         <p>Click "Run Diagnostics" to generate a comprehensive system report.</p>
                     </div>
                 </div>
+
+                <?php
+                \AceMedia\RedisCache\RedisHealth::render_panel();
+                \AceMedia\RedisCache\OpcacheHelper::render_panel((array) $settings);
+                ?>
 
                 <h3><?php esc_html_e('Export and Import Settings', 'ace-redis-cache'); ?></h3>
                 <div class="diagnostics-panel">

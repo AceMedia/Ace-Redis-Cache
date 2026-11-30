@@ -119,6 +119,14 @@ class API_Handler {
         ]);
         
         // Test connection endpoint
+        // Panels that live in their own classes register their own routes.
+        RedisHealth::register_routes($this->namespace, [$this, 'check_permissions'], function () {
+            return $this->cache_manager ? $this->cache_manager->get_raw_client() : null;
+        });
+        VarnishBridge::register_routes($this->namespace, [$this, 'check_permissions']);
+        CloudflarePurge::register_routes($this->namespace, [$this, 'check_permissions']);
+        OpcacheHelper::register_routes($this->namespace, [$this, 'check_permissions']);
+
         register_rest_route($this->namespace, '/settings/export', [
             'methods' => 'GET',
             'callback' => [$this, 'export_settings_route'],
@@ -1025,10 +1033,8 @@ class API_Handler {
             return [];
         }
 
-        $sanitized = $settings;
-        unset($sanitized['password']);
-
-        return $sanitized;
+        // No secret leaves the server: the Redis password goes, the Cloudflare token is masked.
+        return SettingsExtras::redact($settings);
     }
     
     /**
@@ -1597,10 +1603,18 @@ class API_Handler {
                     try {
                         if (class_exists('\\Redis', false) && !empty($settings['host']) && !empty($settings['port'])) {
                             $redis = new \Redis();
-                            $connected = $redis->connect($settings['host'], $settings['port'], 2); // 2 second timeout
+                            // Connect the way the plugin's own connection does: socket, username and database included.
+                            $effective = ConnectionSettings::effective((array) $settings);
+                            $socket = ConnectionSettings::page_store_socket((array) $settings);
+                            $connected = ($socket !== '' && @is_readable($socket))
+                                ? $redis->connect($socket, 0, 2)
+                                : $redis->connect($settings['host'], $settings['port'], 2); // 2 second timeout
                             
-                            if ($connected && !empty($settings['password'])) {
-                                $auth_result = $redis->auth($settings['password']);
+                            if ($connected && ((string) $effective['username'] !== '' || !empty($settings['password']))) {
+                                $auth_result = ConnectionSettings::authenticate($redis, (string) $effective['username'], (string) ($settings['password'] ?? ''));
+                            }
+                            if ($connected && (int) $effective['database'] > 0) {
+                                $redis->select((int) $effective['database']);
                             }
                             
                             if ($connected) {
@@ -1884,6 +1898,8 @@ class API_Handler {
     $sanitized['page_cache_max_ttl'] = self::sanitize_max_ttl($input['page_cache_max_ttl'] ?? 0);
     $sanitized['optimize_lazy_images'] = !empty($input['optimize_lazy_images']) ? 1 : 0;
     $sanitized = array_merge($sanitized, BlockCache::sanitize_settings($input));
+        // Connection options, edge headers, Varnish and Cloudflare each sanitise their own keys.
+        $sanitized = array_merge($sanitized, SettingsExtras::sanitize((array) $input, (array) SettingsStore::get_settings([])));
 
         // Optional compression level overrides
         if (isset($input['brotli_level_object'])) $sanitized['brotli_level_object'] = intval($input['brotli_level_object']);

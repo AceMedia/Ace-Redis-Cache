@@ -504,6 +504,22 @@ if (!class_exists('WP_Object_Cache')) {
                 if (trim($salt_src, '|') !== '') {
                     $this->namespace = 'ace:' . substr(md5($salt_src), 0, 10) . ':';
                 }
+                // A chosen key prefix replaces the derived part: the ACEREDIS_PREFIX constant, else
+                // the plugin's key_prefix setting. Empty (the default) keeps the namespace above, so
+                // nothing moves for a site that has not set one. The leading 'ace:' stays, so the
+                // plugin's own scans for this cache's keys still match.
+                if (defined('ACEREDIS_PREFIX')) {
+                    $key_prefix = ACEREDIS_PREFIX;
+                } else {
+                    // Only once the database is there: an early look would be remembered as "no settings".
+                    $prefix_settings = (isset($GLOBALS['wpdb']) && is_object($GLOBALS['wpdb'])) ? $this->plugin_settings() : null;
+                    $key_prefix = is_array($prefix_settings) && isset($prefix_settings['key_prefix']) ? $prefix_settings['key_prefix'] : '';
+                }
+                $key_prefix = is_scalar($key_prefix) ? trim((string) preg_replace('/[^A-Za-z0-9_:-]+/', '', (string) $key_prefix), ':') : '';
+                $key_prefix = trim(substr($key_prefix, 0, 32), ':');
+                if ($key_prefix !== '') {
+                    $this->namespace = 'ace:' . $key_prefix . ':';
+                }
             }
 
             if (function_exists('aceredis_object_cache_is_woocommerce') && aceredis_object_cache_is_woocommerce()) {
@@ -829,15 +845,24 @@ if (!class_exists('WP_Object_Cache')) {
                 $port = (int)($plugin_settings['port'] ?? 6379);
                 $pass = $plugin_settings['password'] ?? '';
                 $use_tls = !empty($plugin_settings['enable_tls']);
+                $user = isset($plugin_settings['username']) && is_scalar($plugin_settings['username']) ? (string) $plugin_settings['username'] : '';
+                $socket_setting = isset($plugin_settings['socket']) && is_scalar($plugin_settings['socket']) ? trim((string) $plugin_settings['socket']) : '';
+                $db_setting = isset($plugin_settings['database']) ? (int) $plugin_settings['database'] : 0;
             } else {
                 // Fallback to constants/defaults if plugin settings not available
                 $host = defined('ACEREDIS_HOST') ? ACEREDIS_HOST : (defined('WP_REDIS_HOST') ? WP_REDIS_HOST : '127.0.0.1');
                 $port = defined('ACEREDIS_PORT') ? (int)ACEREDIS_PORT : (defined('WP_REDIS_PORT') ? (int)WP_REDIS_PORT : 6379);
                 $pass = defined('ACEREDIS_PASSWORD') ? ACEREDIS_PASSWORD : (defined('WP_REDIS_PASSWORD') ? WP_REDIS_PASSWORD : '');
                 $use_tls = (defined('ACEREDIS_USE_TLS') && ACEREDIS_USE_TLS) || (defined('WP_REDIS_SCHEME') && WP_REDIS_SCHEME === 'tls') || (defined('WP_REDIS_USE_TLS') && WP_REDIS_USE_TLS);
+                $user = '';
+                $socket_setting = '';
+                $db_setting = 0;
             }
-            
-            $socket = defined('ACEREDIS_SOCKET') ? ACEREDIS_SOCKET : '/var/run/redis/redis.sock';
+
+            // Username, socket and database: the constant wins, then the plugin setting. With
+            // neither, the socket keeps its long-standing default and is used only when readable.
+            if (defined('ACEREDIS_USERNAME')) { $user = (string) ACEREDIS_USERNAME; }
+            $socket = defined('ACEREDIS_SOCKET') ? ACEREDIS_SOCKET : ($socket_setting !== '' ? $socket_setting : '/var/run/redis/redis.sock');
             $timeout = 0.5; // Reduced from 1.0s to 0.5s for faster failover
 
             $attempted_socket = false;
@@ -906,14 +931,16 @@ if (!class_exists('WP_Object_Cache')) {
                 $this->redis->setOption(Redis::OPT_SERIALIZER, Redis::SERIALIZER_PHP);
                 $this->serializer_active = true;
 
-                if (!empty($pass)) { @ $this->redis->auth($pass); }
+                // ACL username and password when a username is set, the password alone otherwise.
+                if ($user !== '') { @ $this->redis->auth([$user, (string) $pass]); }
+                elseif (!empty($pass)) { @ $this->redis->auth($pass); }
                 try { $this->redis->client('SETNAME', 'ace-object-cache'); } catch (\Throwable $t) {}
 
                 // Per-site logical DB. ACEREDIS_DB (wp-config constant) keeps this object-cache
                 // connection, the page-cache connection, and advanced-cache in the SAME database for
                 // this site. This IS the shared connection advanced-cache and the token-publish reuse,
                 // so selecting here means the pre-boot early-serve reads hit the right DB too.
-                $aceredis_db = defined('ACEREDIS_DB') ? (int) ACEREDIS_DB : 0;
+                $aceredis_db = defined('ACEREDIS_DB') ? (int) ACEREDIS_DB : max(0, min(255, $db_setting));
                 if ($aceredis_db > 0) { try { $this->redis->select($aceredis_db); } catch (\Throwable $t) {} }
 
                 $this->connected = true;

@@ -184,6 +184,9 @@ $host = preg_replace('/:\d+$/', '', $host);
 $redis_host = defined('ACEREDIS_HOST') ? ACEREDIS_HOST : (defined('WP_REDIS_HOST') ? WP_REDIS_HOST : '127.0.0.1');
 $redis_port = defined('ACEREDIS_PORT') ? (int) ACEREDIS_PORT : (defined('WP_REDIS_PORT') ? (int) WP_REDIS_PORT : 6379);
 $redis_pass = defined('ACEREDIS_PASSWORD') ? ACEREDIS_PASSWORD : (defined('WP_REDIS_PASSWORD') ? WP_REDIS_PASSWORD : '');
+// ACL username (Redis 6 or later). This file runs before WordPress and cannot read the plugin's
+// settings, so a username set on the settings screen needs this constant in wp-config.php too.
+$redis_user = defined('ACEREDIS_USERNAME') ? (string) ACEREDIS_USERNAME : '';
 $redis_timeout = defined('ACEREDIS_TIMEOUT') ? (float) ACEREDIS_TIMEOUT : 0.5;
 $redis_db = defined('ACEREDIS_DB') ? (int) ACEREDIS_DB : 0;
 $redis_socket = defined('ACEREDIS_SOCKET') ? ACEREDIS_SOCKET : '/var/run/redis/redis.sock';
@@ -195,6 +198,7 @@ if (defined('ACEREDIS_PAGE_HOST') && ACEREDIS_PAGE_HOST !== '') {
     $redis_socket = '';
     if (defined('ACEREDIS_PAGE_PORT')) { $redis_port = (int) ACEREDIS_PAGE_PORT; }
     if (defined('ACEREDIS_PAGE_PASSWORD')) { $redis_pass = ACEREDIS_PAGE_PASSWORD; }
+    if (defined('ACEREDIS_PAGE_USERNAME')) { $redis_user = (string) ACEREDIS_PAGE_USERNAME; }
     if (defined('ACEREDIS_PAGE_DB')) { $redis_db = (int) ACEREDIS_PAGE_DB; }
 }
 
@@ -240,7 +244,9 @@ try {
         return;
     }
 
-    if ($redis_pass !== '') {
+    if ($redis_user !== '') {
+        @$redis->auth([$redis_user, (string) $redis_pass]);
+    } elseif ($redis_pass !== '') {
         @$redis->auth($redis_pass);
     }
     if ($redis_db > 0) {
@@ -594,6 +600,21 @@ try {
         if ($etag !== '') {
             header('ETag: ' . $etag);
         }
+        // Edge cache headers stored beside the page (CDN-Cache-Control, Cache-Tag, Surrogate-Key).
+        // Only whole lines with a known name and a plain value are sent, so a damaged value
+        // cannot add a header.
+        try {
+            $aceredis_edge = $redis->get('ace:1:edge:' . $core_key);
+        } catch (Throwable $e) {
+            $aceredis_edge = false;
+        }
+        if (is_string($aceredis_edge) && $aceredis_edge !== '' && strlen($aceredis_edge) <= 65536) {
+            foreach (explode("\n", $aceredis_edge) as $aceredis_edge_line) {
+                if (preg_match('/^(CDN-Cache-Control|Cache-Tag|Surrogate-Key): [A-Za-z0-9_.,=\- ]{1,16384}$/D', $aceredis_edge_line)) {
+                    header($aceredis_edge_line, true);
+                }
+            }
+        }
         if (is_string($browser_cache) && preg_match('/^(\d+):(\d+)$/', $browser_cache, $ages) === 1) {
             header('Cache-Control: public, max-age=' . $ages[1] . ', s-maxage=' . $ages[2]);
             header('Expires: ' . gmdate('D, d M Y H:i:s', $now + (int) $ages[1]) . ' GMT');
@@ -610,6 +631,16 @@ try {
         if (!$not_modified) {
             header('Content-Length: ' . strlen($body));
         }
+    }
+    // Count the hit for the Redis health panel: one command. Define ACEREDIS_HEALTH_COUNT false to skip it.
+    if ($host !== '' && !(defined('ACEREDIS_HEALTH_COUNT') && !ACEREDIS_HEALTH_COUNT)) {
+        try {
+            $aceredis_health_key = 'ace:1:health:' . $host . ':' . gmdate('Ymd') . ':hit';
+            $aceredis_hits = $redis->incr($aceredis_health_key);
+            if ($aceredis_hits === 1 || (is_int($aceredis_hits) && $aceredis_hits % 500 === 0)) {
+                $redis->expire($aceredis_health_key, 259200);
+            }
+        } catch (Throwable $e) {}
     }
     if ($not_modified) {
         exit;

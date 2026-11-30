@@ -663,6 +663,7 @@ class AdminInterface {
         $sanitized['page_cache_max_ttl'] = self::sanitize_max_ttl($input['page_cache_max_ttl'] ?? 0);
         $sanitized['optimize_lazy_images'] = !empty($input['optimize_lazy_images']) ? 1 : 0;
         $sanitized = array_merge($sanitized, BlockCache::sanitize_settings($input));
+        $sanitized = array_merge($sanitized, SettingsExtras::sanitize((array) $input, (array) SettingsStore::get_settings([])));
         $sanitized['wc_variation_threshold'] = max(1, min(100, (int) ($input['wc_variation_threshold'] ?? 15)));
         $sanitized['wc_action_scheduler_time_limit'] = max(5, min(120, (int) ($input['wc_action_scheduler_time_limit'] ?? 15)));
         $sanitized['wc_action_scheduler_batch_size'] = max(1, min(100, (int) ($input['wc_action_scheduler_batch_size'] ?? 10)));

@@ -65,7 +65,7 @@ Optional layers stay off until you enable them.
 
 ## Shaped by very busy weekends
 
-Ace Redis Cache has been in production for four years. It runs across client sites that handle hundreds of millions of hits over single busy weekends, on managed Redis services as well as a Redis on the same machine. Most of what is in the changelog came from something that happened under that traffic: a flush that blocked Redis, a purge that sent every visitor to a cold render, a cluster endpoint that refused a multi-key read. Each one was fixed in the plugin and stays fixed for everyone.
+The caching behind Ace Redis Cache has been in production for four years: three as hand-written Redis code on the sites I look after, then as this plugin. Across the sites running it, it has answered more than 5.6 billion cache hits from Redis. On the busiest of them it has served 2.7 million requests in a single hour, about 770 every second, with a median response of one millisecond across that whole day, and its Redis has not evicted a key in fifteen months. It runs on managed Redis services as well as a Redis on the same machine. The figures are set out on the [Tested at scale](https://github.com/AceMedia/Ace-Redis-Cache/wiki/Tested-at-scale) page. Most of what is in the changelog came from something that happened under that traffic: a flush that blocked Redis, a purge that sent every visitor to a cold render, a cluster endpoint that refused a multi-key read. Each one was fixed in the plugin and stays fixed for everyone.
 
 ## What it needs
 

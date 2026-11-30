@@ -22,7 +22,7 @@
 
 ---
 
-I wrote Ace Redis Cache for the sites I run, and I maintain it myself. It keeps finished pages and WordPress's object cache in Redis, answers cached pages before WordPress has even loaded, and refreshes pages in the background when content changes, so visitors are never queued behind a rebuild.
+I wrote Ace Redis Cache for the sites I run, and I recommend Redis for both the page cache and the WordPress object cache. ARC can serve a finished page from Redis before WordPress loads and refresh it in the background when content changes. If your host doesn’t offer Redis and your site runs on a single server, ARC also supports APCu.
 
 Everything is in the free plugin. There is no premium version, no licence key and no feature held back. No account and no telemetry either.
 

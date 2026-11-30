@@ -4,7 +4,7 @@ Tags: cache, redis, performance, object cache, page cache
 Requires at least: 5.0
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 0.10.7
+Stable tag: 0.10.8
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -146,7 +146,18 @@ Only if you ask it to. In the Cloudflare section of the Caching tab, switch the 
 
 On WordPress 6.9 and later the plugin registers four abilities: check the cache status, flush the cache, purge pages and refresh pages in place. Only users who can manage the plugin's settings can run them. They are not offered to AI agents unless you turn that on by adding `add_filter( 'aceredis_abilities_expose_to_agents', '__return_true' );` to your site. Even then each request must come from a user with permission to manage the cache, and the Redis host and port are never included in the status report.
 
+= Does it work with Redis Sentinel? =
+
+Yes, from 0.10.8. On the Connection tab enter your sentinels (one host:port per line) and the service name they know the primary by. The plugin then asks the sentinels which server is the primary each time it connects, and connects to that, so the host and port fields are not used. After a failover the next request finds the new primary by itself, and `wp aceredis status` shows which server is the primary and when that last changed. If no sentinel can name a primary the site carries on uncached, as it does when Redis is unreachable. The page cache drop-in runs before WordPress and cannot read the settings, so with the page cache on also add `ACEREDIS_SENTINELS` (addresses separated by commas) and `ACEREDIS_SENTINEL_SERVICE` to wp-config.php; the settings screen and Site Health print the exact lines. If the sentinels have a password of their own, define `ACEREDIS_SENTINEL_PASSWORD`. The Redis username and password settings are still the Redis server's own. Sentinel is not combined with `ACEREDIS_PAGE_HOST`.
+
+= Does it work with Redis Cluster? =
+
+It works with managed services that present a cluster behind a single address, because every command the plugin sends names one key. A self-managed cluster, where the client has to follow redirects between nodes, is not supported yet.
+
 == Changelog ==
+
+= 0.10.8 =
+* Redis Sentinel support. Give the plugin your sentinels and the service name and it asks them for the current primary whenever it connects, in the plugin and in both drop-ins, and finds the new primary by itself after a failover. New settings on the Connection tab, and `ACEREDIS_SENTINELS`, `ACEREDIS_SENTINEL_SERVICE` and `ACEREDIS_SENTINEL_PASSWORD` constants. The connection test says when no sentinel could name a primary, and `wp aceredis status` shows which server is the primary and when it last changed.
 
 = 0.10.7 =
 * Code review pass for the WordPress.org plugin checks: every place the plugin reads the request is either sanitised or carries a note saying why it is read as it is, and the page cache drop-in no longer leaves its working variables behind as globals. No change to what is cached or how.

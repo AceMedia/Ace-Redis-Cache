@@ -22,6 +22,9 @@ if (!defined('ABSPATH')) exit;
 if (!class_exists(__NAMESPACE__ . '\\ConnectionSettings', false)) {
     require_once __DIR__ . '/class-connection-settings.php';
 }
+if (!class_exists(__NAMESPACE__ . '\\Sentinel', false)) {
+    require_once __DIR__ . '/class-sentinel.php';
+}
 
 class RedisConnection {
     
@@ -102,6 +105,17 @@ class RedisConnection {
                 // Prepare connection parameters
                 $host = $this->settings['host'];
                 $port = (int)$this->settings['port'];
+                // Behind Sentinel the address is whichever server the sentinels name as primary.
+                // A forced reconnect asks again: the primary may have changed since the last answer.
+                $sentinel_endpoint = Sentinel::endpoint((array) $this->settings, (bool) $force_reconnect);
+                if ($sentinel_endpoint === false) {
+                    $this->record_redis_issue();
+                    return $this->connect_failed();
+                }
+                if (is_array($sentinel_endpoint)) {
+                    $host = $sentinel_endpoint['host'];
+                    $port = (int) $sentinel_endpoint['port'];
+                }
                 // Keep timeouts short so a slow/unreachable Redis can't hang a PHP-FPM
                 // worker. read_timeout = 0 (unbounded) previously let ping()/reads stall
                 // for seconds; bound it. Defaults (0.5s) match the drop-ins
@@ -146,7 +160,8 @@ class RedisConnection {
                 // A configured socket is tried first, as both drop-ins do; when it cannot be
                 // read or does not answer, fall back to the host and port.
                 $connected = false;
-                $socket = ConnectionSettings::page_store_socket($this->settings);
+                // Never a local socket when Sentinel decides where the primary is.
+                $socket = is_array($sentinel_endpoint) ? '' : ConnectionSettings::page_store_socket($this->settings);
                 if ($socket !== '' && @is_readable($socket)) {
                     try {
                         $connected = (bool) @$this->redis->connect($socket, 0, $timeout, $this->persistent_id, $retry_interval, $read_timeout);
@@ -319,7 +334,11 @@ class RedisConnection {
         $username = $target['username'];
         $socket = ConnectionSettings::page_store_socket($settings);
         $database = (int) $target['database'];
-        $memo = md5($host . '|' . $port . '|' . $password . '|' . ($tls ? 1 : 0) . '|' . $username . '|' . $socket . '|' . $database);
+        $sentinel = Sentinel::config($settings);
+        if ($sentinel !== null) {
+            $socket = '';
+        }
+        $memo = md5($host . '|' . $port . '|' . $password . '|' . ($tls ? 1 : 0) . '|' . $username . '|' . $socket . '|' . $database . '|' . ($sentinel ? implode(',', $sentinel['sentinels']) . '/' . $sentinel['service'] : ''));
         if (isset(self::$probe_results[$memo])) {
             return self::$probe_results[$memo];
         }
@@ -329,6 +348,16 @@ class RedisConnection {
         };
         if (!class_exists('\\Redis', false)) {
             return $fail('extension_missing', 'The PHP Redis extension (phpredis) is not installed on this server, so the cache cannot be switched on. Ask your host to enable php-redis, then save again.');
+        }
+        if ($sentinel !== null) {
+            // Ask the sentinels afresh: this is the moment the details are being checked.
+            $primary = Sentinel::endpoint($settings, true);
+            if (!$primary) {
+                return $fail('sentinel', sprintf('None of the sentinels (%1$s) named a primary for the service "%2$s". Check the addresses, the service name and that this server is allowed to reach them.', implode(', ', $sentinel['sentinels']), $sentinel['service']));
+            }
+            $host = $primary['host'];
+            $port = (int) $primary['port'];
+            $where = $host . ':' . $port . ' (the primary named by Sentinel)';
         }
         if ($socket !== '') {
             if (!@file_exists($socket)) {
@@ -456,7 +485,7 @@ class RedisConnection {
         }
         $old = is_array($old) ? $old : [];
         $changed = empty($old['enabled']);
-        foreach (['host' => '127.0.0.1', 'port' => 6379, 'password' => '', 'enable_tls' => 0, 'username' => '', 'socket' => '', 'database' => 0] as $field => $default) {
+        foreach (['host' => '127.0.0.1', 'port' => 6379, 'password' => '', 'enable_tls' => 0, 'username' => '', 'socket' => '', 'database' => 0, 'sentinel_hosts' => '', 'sentinel_service' => ''] as $field => $default) {
             if ((string) ($old[$field] ?? $default) !== (string) ($new[$field] ?? $default)) {
                 $changed = true;
             }

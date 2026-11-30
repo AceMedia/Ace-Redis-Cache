@@ -257,7 +257,10 @@ $aceredis_object_dropin_bootstrap = aceredis_dropin_status_bootstrap('object', $
                     <?php
                     // Username, socket, database and key prefix (each may be taken over by a wp-config constant).
                     \AceMedia\RedisCache\ConnectionSettings::render_fields((array) $settings, 'rows');
-                    $aceredis_dropin_hint = !empty($settings['enable_page_cache']) ? \AceMedia\RedisCache\ConnectionSettings::dropin_constants_hint((array) $settings) : [];
+                    \AceMedia\RedisCache\Sentinel::render_fields((array) $settings);
+                    $aceredis_dropin_hint = !empty($settings['enable_page_cache'])
+                        ? array_merge(\AceMedia\RedisCache\Sentinel::dropin_constants_hint((array) $settings), \AceMedia\RedisCache\ConnectionSettings::dropin_constants_hint((array) $settings))
+                        : [];
                     if ($aceredis_dropin_hint) :
                     ?>
                     <div class="setting-row">

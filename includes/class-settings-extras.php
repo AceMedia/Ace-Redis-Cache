@@ -16,6 +16,7 @@ class SettingsExtras {
     /** @return array Default values for every setting these classes own. */
     public static function defaults() {
         return ConnectionSettings::defaults()
+            + Sentinel::defaults()
             + EdgeHeaders::default_settings()
             + VarnishBridge::default_settings()
             + CloudflarePurge::default_settings();
@@ -45,6 +46,7 @@ class SettingsExtras {
             $defaults,
             $kept,
             ConnectionSettings::sanitize($input, $existing),
+            Sentinel::sanitize($input, $existing),
             $edge,
             VarnishBridge::sanitize_settings($input),
             CloudflarePurge::sanitize_settings($input, $existing)

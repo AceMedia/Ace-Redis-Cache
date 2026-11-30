@@ -76,6 +76,16 @@ class Admin_CLI {
                 ['item' => 'Early serve', 'value' => self::yes_no($s['early_serve'])],
                 ['item' => 'Redis', 'value' => $s['redis']['ok'] ? sprintf('answering at %s:%d (%s ms)', $s['host'], $s['port'], $s['redis']['ms']) : ('not connected: ' . ($s['redis']['message'] !== '' ? $s['redis']['message'] : $s['redis']['reason']))],
             ];
+            if (!empty($s['sentinel'])) {
+                $sentinel = $s['sentinel'];
+                $line = $sentinel['primary'] !== ''
+                    ? sprintf('service %s, primary %s', $sentinel['service'], $sentinel['primary'])
+                    : sprintf('service %s: no sentinel named a primary', $sentinel['service']);
+                if ($sentinel['previous'] !== '' && $sentinel['since'] > 0) {
+                    $line .= sprintf(' (changed from %s at %s UTC)', $sentinel['previous'], gmdate('Y-m-d H:i:s', $sentinel['since']));
+                }
+                $rows[] = ['item' => 'Sentinel', 'value' => $line];
+            }
             foreach ($s['dropins'] as $d) {
                 $state = !$d['installed'] ? 'not installed' : (!$d['ours'] ? 'belongs to something else' : ($d['current'] ? 'installed, current' : 'installed, out of date'));
                 $rows[] = ['item' => $d['file'], 'value' => $state . ($d['active'] ? ', active' : '') . ($d['wanted'] && !$d['installed'] ? ' (settings ask for it)' : '')];

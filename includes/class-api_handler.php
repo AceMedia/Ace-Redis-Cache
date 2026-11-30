@@ -1608,9 +1608,16 @@ class API_Handler {
                             // Connect the way the plugin's own connection does: socket, username and database included.
                             $effective = ConnectionSettings::effective((array) $settings);
                             $socket = ConnectionSettings::page_store_socket((array) $settings);
-                            $connected = ($socket !== '' && @is_readable($socket))
-                                ? $redis->connect($socket, 0, 2)
-                                : $redis->connect($settings['host'], $settings['port'], 2); // 2 second timeout
+                            $primary = Sentinel::endpoint((array) $settings);
+                            if (is_array($primary)) {
+                                $connected = $redis->connect($primary['host'], (int) $primary['port'], 2);
+                            } elseif ($primary === false) {
+                                $connected = false; // Sentinel is configured but named no primary.
+                            } else {
+                                $connected = ($socket !== '' && @is_readable($socket))
+                                    ? $redis->connect($socket, 0, 2)
+                                    : $redis->connect($settings['host'], $settings['port'], 2); // 2 second timeout
+                            }
                             
                             if ($connected && ((string) $effective['username'] !== '' || !empty($settings['password']))) {
                                 $auth_result = ConnectionSettings::authenticate($redis, (string) $effective['username'], (string) ($settings['password'] ?? ''));

@@ -14,6 +14,88 @@ if (!defined('ABSPATH')) { exit; }
 // anything is declared makes WordPress load its own in-memory object cache, as with no drop-in.
 if (defined('ACEREDIS_DISABLED') && ACEREDIS_DISABLED) { return; }
 
+if (!function_exists('aceredis_sentinel_list')) {
+    /**
+     * Sentinel addresses from a constant or setting (one per line, or separated by commas) as
+     * valid, unique "host:port" strings. The same code as Sentinel::parse() in the plugin.
+     */
+    function aceredis_sentinel_list($raw) {
+        // aceredis-sentinel-parse:start
+        if (is_array($raw)) {
+            $raw = implode("\n", array_filter($raw, 'is_scalar'));
+        }
+        $out = [];
+        foreach (preg_split('/[\s,;]+/', is_scalar($raw) ? (string) $raw : '') as $entry) {
+            $entry = trim((string) $entry);
+            if ($entry === '') {
+                continue;
+            }
+            if (preg_match('/^\[([0-9A-Fa-f:]+)\](?::(\d{1,5}))?$/', $entry, $m)) {
+                $host = '[' . strtolower($m[1]) . ']';
+            } elseif (preg_match('/^([A-Za-z0-9._-]+)(?::(\d{1,5}))?$/', $entry, $m)) {
+                $host = strtolower($m[1]);
+            } else {
+                continue;
+            }
+            // A sentinel listens on 26379 unless told otherwise.
+            $port = isset($m[2]) ? (int) $m[2] : 26379;
+            if ($port < 1 || $port > 65535) {
+                continue;
+            }
+            $out[$host . ':' . $port] = true;
+            // Ten sentinels are plenty; more only slows a request down when they are all unreachable.
+            if (count($out) >= 10) {
+                break;
+            }
+        }
+        return array_keys($out);
+        // aceredis-sentinel-parse:end
+    }
+}
+
+if (!function_exists('aceredis_sentinel_primary')) {
+    /**
+     * Ask Redis Sentinel which server is the primary of a service: host and port, or null.
+     * The same code as Sentinel::primary() in the plugin, which cannot be loaded this early.
+     */
+    function aceredis_sentinel_primary(array $sentinels, $service, $timeout = 0.5, $password = '') {
+        // aceredis-sentinel-primary:start
+        if (!class_exists('Redis', false) || $service === '') {
+            return null;
+        }
+        foreach ($sentinels as $sentinel) {
+            $cut = strrpos((string) $sentinel, ':');
+            if ($cut === false) {
+                continue;
+            }
+            $sentinel_host = trim(substr((string) $sentinel, 0, $cut), '[]');
+            $sentinel_port = (int) substr((string) $sentinel, $cut + 1);
+            $client = null;
+            try {
+                $client = new \Redis();
+                if (!@$client->connect($sentinel_host, $sentinel_port, (float) $timeout, null, 0, (float) $timeout)) {
+                    continue;
+                }
+                if ((string) $password !== '') {
+                    @$client->auth((string) $password);
+                }
+                $answer = $client->rawCommand('SENTINEL', 'get-master-addr-by-name', (string) $service);
+                if (is_array($answer) && count($answer) >= 2 && is_string($answer[0]) && $answer[0] !== '' && (int) $answer[1] > 0) {
+                    return [$answer[0], (int) $answer[1]];
+                }
+            } catch (\Throwable $e) {
+                // This sentinel cannot help: ask the next one.
+            } finally {
+                if ($client) {
+                    try { $client->close(); } catch (\Throwable $e) {}
+                }
+            }
+        }
+        return null;
+        // aceredis-sentinel-primary:end
+    }
+}
+
 // aceredis-source-only:start
 // Sites set these in wp-config.php under the names used before 0.10.0.
 foreach (array('ACE_FORCE_TRANSIENT_FLUSH', 'ACE_OC_ADMIN_CACHE_SUSPENDED', 'ACE_OC_ADMIN_READ', 'ACE_OC_BYPASS', 'ACE_OC_FLUSHDB_ON_SAVE', 'ACE_OC_FLUSH_ON_POST_CHANGE', 'ACE_OC_MAX_TTL', 'ACE_OC_MEMBER_READ', 'ACE_OC_NO_PUBLIC_AJAX', 'ACE_OC_PROF', 'ACE_OC_RUNTIME_ONLY', 'ACE_OC_SHARED_TRANSIENTS', 'ACE_OC_SLOW_LOG', 'ACE_OC_SLOW_LOG_MS', 'ACE_OC_WC_READ', 'ACE_RC_BLOCK_CACHE', 'ACE_RC_EXIT_ON_HIT', 'ACE_RC_VARNISH', 'ACE_RC_VARNISH_HOST', 'ACE_REDIS_DB', 'ACE_REDIS_EARLY_REFRESH_ADDR', 'ACE_REDIS_EARLY_SERVE', 'ACE_REDIS_EARLY_STALE', 'ACE_REDIS_EARLY_STALE_BLOCKS', 'ACE_REDIS_HOST', 'ACE_REDIS_MAX_RETRIES', 'ACE_REDIS_OP_TIMEOUT', 'ACE_REDIS_PAGE_DB', 'ACE_REDIS_PAGE_HOST', 'ACE_REDIS_PAGE_PASSWORD', 'ACE_REDIS_PAGE_PORT', 'ACE_REDIS_PASSWORD', 'ACE_REDIS_PORT', 'ACE_REDIS_READ_TIMEOUT', 'ACE_REDIS_SOCKET', 'ACE_REDIS_TIMEOUT', 'ACE_REDIS_USE_TLS', 'ACE_REDIS_VERIFY_TLS') as $aceredis_old) {
@@ -879,6 +961,26 @@ if (!class_exists('WP_Object_Cache')) {
             if (defined('ACEREDIS_USERNAME')) { $user = (string) ACEREDIS_USERNAME; }
             $socket = defined('ACEREDIS_SOCKET') ? ACEREDIS_SOCKET : ($socket_setting !== '' ? $socket_setting : '/var/run/redis/redis.sock');
             $timeout = 0.5; // Reduced from 1.0s to 0.5s for faster failover
+
+            // Behind Sentinel the sentinels name the primary: the constants win, then the plugin
+            // settings. No local socket is tried, since the primary may be on another machine.
+            $sentinel_list = defined('ACEREDIS_SENTINELS') ? ACEREDIS_SENTINELS : (is_array($plugin_settings) ? ($plugin_settings['sentinel_hosts'] ?? '') : '');
+            $sentinel_service = defined('ACEREDIS_SENTINEL_SERVICE') ? ACEREDIS_SENTINEL_SERVICE : (is_array($plugin_settings) ? ($plugin_settings['sentinel_service'] ?? '') : '');
+            $sentinel_service = is_scalar($sentinel_service) ? (string) preg_replace('/[^A-Za-z0-9._-]+/', '', (string) $sentinel_service) : '';
+            $sentinel_list = aceredis_sentinel_list($sentinel_list);
+            if ($sentinel_list && $sentinel_service !== '') {
+                $sentinel_primary = aceredis_sentinel_primary($sentinel_list, $sentinel_service, $timeout, defined('ACEREDIS_SENTINEL_PASSWORD') && is_scalar(ACEREDIS_SENTINEL_PASSWORD) ? (string) ACEREDIS_SENTINEL_PASSWORD : '');
+                if (!$sentinel_primary) {
+                    // No primary to connect to: carry on uncached, as with an unreachable server.
+                    $this->connect_error = 'No sentinel named a primary for ' . $sentinel_service;
+                    $this->bypass = true;
+                    $this->redis = null;
+                    return;
+                }
+                $host = $sentinel_primary[0];
+                $port = (int) $sentinel_primary[1];
+                $socket = '';
+            }
 
             $attempted_socket = false;
             $use_tls_config = $use_tls;

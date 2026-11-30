@@ -31,6 +31,88 @@ if (php_sapi_name() === 'cli') {
     return;
 }
 
+if (!function_exists('aceredis_sentinel_list')) {
+    /**
+     * Sentinel addresses from a constant or setting (one per line, or separated by commas) as
+     * valid, unique "host:port" strings. The same code as Sentinel::parse() in the plugin.
+     */
+    function aceredis_sentinel_list($raw) {
+        // aceredis-sentinel-parse:start
+        if (is_array($raw)) {
+            $raw = implode("\n", array_filter($raw, 'is_scalar'));
+        }
+        $out = [];
+        foreach (preg_split('/[\s,;]+/', is_scalar($raw) ? (string) $raw : '') as $entry) {
+            $entry = trim((string) $entry);
+            if ($entry === '') {
+                continue;
+            }
+            if (preg_match('/^\[([0-9A-Fa-f:]+)\](?::(\d{1,5}))?$/', $entry, $m)) {
+                $host = '[' . strtolower($m[1]) . ']';
+            } elseif (preg_match('/^([A-Za-z0-9._-]+)(?::(\d{1,5}))?$/', $entry, $m)) {
+                $host = strtolower($m[1]);
+            } else {
+                continue;
+            }
+            // A sentinel listens on 26379 unless told otherwise.
+            $port = isset($m[2]) ? (int) $m[2] : 26379;
+            if ($port < 1 || $port > 65535) {
+                continue;
+            }
+            $out[$host . ':' . $port] = true;
+            // Ten sentinels are plenty; more only slows a request down when they are all unreachable.
+            if (count($out) >= 10) {
+                break;
+            }
+        }
+        return array_keys($out);
+        // aceredis-sentinel-parse:end
+    }
+}
+
+if (!function_exists('aceredis_sentinel_primary')) {
+    /**
+     * Ask Redis Sentinel which server is the primary of a service: host and port, or null.
+     * The same code as Sentinel::primary() in the plugin, which cannot be loaded this early.
+     */
+    function aceredis_sentinel_primary(array $sentinels, $service, $timeout = 0.5, $password = '') {
+        // aceredis-sentinel-primary:start
+        if (!class_exists('Redis', false) || $service === '') {
+            return null;
+        }
+        foreach ($sentinels as $sentinel) {
+            $cut = strrpos((string) $sentinel, ':');
+            if ($cut === false) {
+                continue;
+            }
+            $sentinel_host = trim(substr((string) $sentinel, 0, $cut), '[]');
+            $sentinel_port = (int) substr((string) $sentinel, $cut + 1);
+            $client = null;
+            try {
+                $client = new \Redis();
+                if (!@$client->connect($sentinel_host, $sentinel_port, (float) $timeout, null, 0, (float) $timeout)) {
+                    continue;
+                }
+                if ((string) $password !== '') {
+                    @$client->auth((string) $password);
+                }
+                $answer = $client->rawCommand('SENTINEL', 'get-master-addr-by-name', (string) $service);
+                if (is_array($answer) && count($answer) >= 2 && is_string($answer[0]) && $answer[0] !== '' && (int) $answer[1] > 0) {
+                    return [$answer[0], (int) $answer[1]];
+                }
+            } catch (\Throwable $e) {
+                // This sentinel cannot help: ask the next one.
+            } finally {
+                if ($client) {
+                    try { $client->close(); } catch (\Throwable $e) {}
+                }
+            }
+        }
+        return null;
+        // aceredis-sentinel-primary:end
+    }
+}
+
 // Everything below runs inside a function so that none of its variables are left in the global scope.
 (static function () {
     $method = strtoupper($_SERVER['REQUEST_METHOD'] ?? 'GET'); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Runs before WordPress loads its sanitising functions; only compared against fixed values.
@@ -231,6 +313,25 @@ if (php_sapi_name() === 'cli') {
             header('X-Ace-Early: ' . $label . ($early_serve ? '' : '; dark-launch'));
         }
     };
+
+    // Behind Sentinel the sentinels name the primary. Constants only: this file runs before
+    // WordPress can read the plugin's settings. Not combined with ACEREDIS_PAGE_HOST, which
+    // points the page cache at a server of its own.
+    if (defined('ACEREDIS_SENTINELS') && defined('ACEREDIS_SENTINEL_SERVICE') && !(defined('ACEREDIS_PAGE_HOST') && ACEREDIS_PAGE_HOST !== '')) {
+        $sentinel_list = aceredis_sentinel_list(ACEREDIS_SENTINELS);
+        $sentinel_service = is_scalar(ACEREDIS_SENTINEL_SERVICE) ? (string) preg_replace('/[^A-Za-z0-9._-]+/', '', (string) ACEREDIS_SENTINEL_SERVICE) : '';
+        if ($sentinel_list && $sentinel_service !== '') {
+            $sentinel_primary = aceredis_sentinel_primary($sentinel_list, $sentinel_service, $redis_timeout, defined('ACEREDIS_SENTINEL_PASSWORD') && is_scalar(ACEREDIS_SENTINEL_PASSWORD) ? (string) ACEREDIS_SENTINEL_PASSWORD : '');
+            if (!$sentinel_primary) {
+                $emit('MISS no-connection');
+                $aceredis_bypass('redis_unavailable');
+                return;
+            }
+            $redis_host = $sentinel_primary[0];
+            $redis_port = (int) $sentinel_primary[1];
+            $redis_socket = '';
+        }
+    }
 
     try {
         $redis = new Redis();

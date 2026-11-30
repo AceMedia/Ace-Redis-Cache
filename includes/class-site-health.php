@@ -88,7 +88,7 @@ class SiteHealth {
             }
         }
         // The page cache drop-in runs before WordPress and only knows wp-config constants.
-        $hint = ($enabled && !empty($settings['enable_page_cache'])) ? ConnectionSettings::dropin_constants_hint($settings) : [];
+        $hint = ($enabled && !empty($settings['enable_page_cache'])) ? array_merge(Sentinel::dropin_constants_hint($settings), ConnectionSettings::dropin_constants_hint($settings)) : [];
         if ($hint) {
             $status = 'recommended';
             $problems[] = __('The page cache drop-in cannot read the connection settings. For it to connect the same way as the plugin, add these lines to wp-config.php:', 'ace-redis-cache') . ' ' . implode(' ', $hint);

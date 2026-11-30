@@ -7,7 +7,7 @@
 A free Redis page cache and object cache for WordPress.<br>
 No paid tier, no upsell. It is my way of giving back.
 
-<a href="readme.txt"><img alt="Version 0.10.7" src="https://img.shields.io/badge/version-0.10.7-f39510?style=flat-square&labelColor=1b1d1e"></a>
+<a href="readme.txt"><img alt="Version 0.10.8" src="https://img.shields.io/badge/version-0.10.8-f39510?style=flat-square&labelColor=1b1d1e"></a>
 <a href="https://wordpress.org/"><img alt="WordPress 5.0 or later" src="https://img.shields.io/badge/WordPress-5.0%2B-f39510?style=flat-square&labelColor=1b1d1e"></a>
 <a href="https://www.php.net/"><img alt="PHP 7.4 to 8.6" src="https://img.shields.io/badge/PHP-7.4%20to%208.6-f39510?style=flat-square&labelColor=1b1d1e"></a>
 <a href="https://github.com/AceMedia/Ace-Redis-Cache/wiki/Requirements-and-hosting"><img alt="Redis or Valkey required" src="https://img.shields.io/badge/Redis%20or%20Valkey-required-f39510?style=flat-square&labelColor=1b1d1e"></a>
@@ -41,7 +41,7 @@ The **page cache** stores whole pages. The **object cache** stores the posts, te
 
 **Drop-ins that step aside.** If Redis cannot be reached or a read fails, the page renders normally and the cache stays out of the way. A cache fault should never become a white screen. [Drop-ins](https://github.com/AceMedia/Ace-Redis-Cache/wiki/Drop-ins)
 
-**At home on managed Redis.** TLS, Valkey, and cluster-mode services such as ElastiCache Serverless. Connection settings can live in `wp-config.php`, so they deploy with your code. [Requirements and hosting](https://github.com/AceMedia/Ace-Redis-Cache/wiki/Requirements-and-hosting)
+**At home on managed Redis.** TLS, Valkey, Redis Sentinel, and managed cluster-mode services such as ElastiCache Serverless. Connection settings can live in `wp-config.php`, so they deploy with your code. [Requirements and hosting](https://github.com/AceMedia/Ace-Redis-Cache/wiki/Requirements-and-hosting)
 
 ## What is in the box
 
@@ -71,7 +71,7 @@ Ace Redis Cache has been in production for four years. It runs across client sit
 | PHP | 7.4 is the oldest version supported. The newest, PHP 8.6, is supported too, along with everything in between. |
 | WordPress | 5.0 or later for the object and transient caches. The page cache and HTML minification need WordPress 6.9 or later. The block cache needs 6.5 or later. |
 | PHP Redis extension | `phpredis` (`ext-redis`). Without it the plugin shows a notice and serves every request uncached, and the cache cannot be switched on until a connection test passes. |
-| A Redis server | Redis or Valkey that your web server can reach: on the same machine, on your network, or a managed service such as Amazon ElastiCache. TLS and cluster-mode endpoints are supported. |
+| A Redis server | Redis or Valkey that your web server can reach: on the same machine, on your network, or a managed service such as Amazon ElastiCache. TLS, Redis Sentinel and managed cluster-mode endpoints are supported. |
 | Optional | PHP's Brotli or zlib extension, if you want stored pages compressed. |
 
 No Redis account comes with the plugin. If your host does not offer Redis, you will need to add one before the plugin can do anything. See [Requirements and hosting](https://github.com/AceMedia/Ace-Redis-Cache/wiki/Requirements-and-hosting).
@@ -119,6 +119,7 @@ All optional. The drop-ins run before WordPress has read its settings, so anythi
 |---|---|
 | `ACEREDIS_HOST`, `ACEREDIS_PORT`, `ACEREDIS_PASSWORD`, `ACEREDIS_USERNAME` | Redis address and sign in. Defaults: `127.0.0.1`, `6379`, none. These can also be set on the Connection tab, where a constant wins over the setting. The page cache drop-in runs before WordPress and reads only constants, so the settings screen prints the lines it needs. `WP_REDIS_HOST`, `WP_REDIS_PORT` and `WP_REDIS_PASSWORD` are read as fallbacks. |
 | `ACEREDIS_PREFIX` | Object cache key prefix, to keep two installs on one Redis database apart. |
+| `ACEREDIS_SENTINELS`, `ACEREDIS_SENTINEL_SERVICE`, `ACEREDIS_SENTINEL_PASSWORD` | Redis Sentinel: the sentinel addresses (separated by commas), the service name, and the sentinels' own password if they have one. The plugin asks the sentinels for the current primary each time it connects. |
 | `ACEREDIS_SOCKET` | Unix socket path. Default `/var/run/redis/redis.sock`. A readable socket is tried before TCP. |
 | `ACEREDIS_DB` | Redis database number for this site (default 0). Keeps the plugin and both drop-ins in the same database. |
 | `ACEREDIS_USE_TLS` | Connect the object cache over TLS when settings are not readable. |
@@ -227,6 +228,8 @@ wp aceredis dropin install all
 On multisite add `--url=` for the site you mean. See [WP-CLI](https://github.com/AceMedia/Ace-Redis-Cache/wiki/WP-CLI).
 
 The plugin also reports to **Tools > Site Health**, the Diagnostics tab has Redis Health and OPcache panels, and settings can be exported and imported there.
+
+On WordPress 6.9 and later the status, flush, purge and refresh operations are also registered as abilities, for users who can manage the cache. They are not offered to AI agents unless you add `add_filter( 'aceredis_abilities_expose_to_agents', '__return_true' );`.
 
 ## For developers
 

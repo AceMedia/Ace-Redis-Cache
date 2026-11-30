@@ -1,11 +1,14 @@
 <div align="center">
 
+<a href="https://arc.acemedia.ninja/">
+<picture>
+<source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/wiki/AceMedia/Ace-Redis-Cache/img/brand/arc-banner-dark.png">
+<source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/wiki/AceMedia/Ace-Redis-Cache/img/brand/arc-banner-light.png">
+<img alt="Ace Redis Cache: WordPress, answered from memory. A free Redis page cache and object cache for WordPress. No paid tier, no upsell." src="https://raw.githubusercontent.com/wiki/AceMedia/Ace-Redis-Cache/img/brand/arc-banner-dark.png" width="100%">
+</picture>
+</a>
+
 # Ace Redis Cache
-
-### WordPress, answered from memory.
-
-A free Redis page cache and object cache for WordPress.<br>
-No paid tier, no upsell. It is my way of giving back.
 
 <a href="readme.txt"><img alt="Version 0.10.8" src="https://img.shields.io/badge/version-0.10.8-f39510?style=flat-square&labelColor=1b1d1e"></a>
 <a href="https://wordpress.org/"><img alt="WordPress 5.0 or later" src="https://img.shields.io/badge/WordPress-5.0%2B-f39510?style=flat-square&labelColor=1b1d1e"></a>
@@ -35,7 +38,7 @@ The **page cache** stores whole pages. The **object cache** stores the posts, te
 
 ## Where it parts company with other page caches
 
-**Signed-in visitors get cached pages too.** Most page caches stop at the login cookie. Switch this on and each visitor group shares its own stored copy, with the toolbar rendered fresh and every nonce replaced for the person viewing. [Logged-in page cache](https://github.com/AceMedia/Ace-Redis-Cache/wiki/Logged-in-page-cache)
+**Signed-in visitors get cached pages too.** Most page caches stop at the login cookie. Switch this on and each visitor group shares its own stored copy, with the toolbar rendered fresh and every security token replaced for the person viewing. [Logged-in page cache](https://github.com/AceMedia/Ace-Redis-Cache/wiki/Logged-in-page-cache)
 
 **Stale pages are served while they refresh.** An edit refreshes pages rather than wiping them. Visitors keep getting the stored copy while the replacement is built in the background, so nobody queues behind a rebuild. [Purging and refresh](https://github.com/AceMedia/Ace-Redis-Cache/wiki/Purging-and-refresh)
 

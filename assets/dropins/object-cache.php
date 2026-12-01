@@ -3141,8 +3141,7 @@ if (!class_exists('WP_Object_Cache')) {
             }
             if (!is_numeric($raw)) { return 0; }
             $gen = (int) $raw;
-            $keep = $this->namespace . 'v' . $gen . ':';
-            $gen_key = $this->generation_key();
+            $prefix_length = strlen($this->namespace);
             $it = null;
             $stale = [];
             $count = 0;
@@ -3150,7 +3149,12 @@ if (!class_exists('WP_Object_Cache')) {
                 do {
                     $keys = $this->redis->scan($it, $this->namespace . '*', 1000);
                     foreach ((array) $keys as $k) {
-                        if ($k === $gen_key || $k === $lock || strpos($k, $keep) === 0) { continue; }
+                        // A web request can flush and refill a newer generation during this scan.
+                        // Only reclaim older object keys or the legacy blog/global object forms.
+                        if (!is_string($k) || strpos($k, $this->namespace) !== 0) { continue; }
+                        $suffix = substr($k, $prefix_length);
+                        if (!preg_match('/^(?:v([0-9]+):)?(?:[0-9]+|g):[^:]+:/', $suffix, $match)
+                            || (isset($match[1]) && $match[1] !== '' && (int) $match[1] >= $gen)) { continue; }
                         $stale[] = $k;
                         if (count($stale) >= self::UNLINK_BATCH) {
                             $this->unlink_batch($stale);
@@ -3226,6 +3230,7 @@ if (!class_exists('WP_Object_Cache')) {
          */
         protected function is_shared_transient($group, $key) {
             if ($group !== 'transient' && $group !== 'site-transient') return false;
+            if ($this->is_excluded_group($group)) return false;
             // Deliberately NOT gated on suspend_persistent_writes: that flag is set for every
             // wp-admin page load, which is exactly where the lost transients cost the most. It
             // exists so the editorial backend never depends on Redis, and this path does not
@@ -3364,14 +3369,8 @@ if (!class_exists('WP_Object_Cache')) {
             return in_array($g, (array)$list, true);
         }
 
-                // NEW: helper the lean file was missing.
         protected function is_excluded_group($group) {
-            $g = $group ?: 'default';
-            
-            // Don't exclude any groups at the group level
-            // Use key-level exclusion instead for fine-grained control
-            
-            return false;
+            return in_array($group ?: 'default', $this->non_persistent_groups, true);
         }
 
         protected function is_excluded_key($group, $key) {
@@ -3475,8 +3474,9 @@ if (!class_exists('WP_Object_Cache')) {
                 return true;
             }
 
-            // For excluded groups: do a no-op but report success and keep runtime coherent
+            // add() must preserve an existing runtime entry, including false or null.
             if ($this->is_excluded_group($group)) {
+                if (isset($this->runtime[$group]) && array_key_exists($key, $this->runtime[$group])) return false;
                 $this->runtime_set($group, $key, $data);
                 return true;
             }
@@ -3576,6 +3576,11 @@ if (!class_exists('WP_Object_Cache')) {
         }
 
         public function get($key, $group = 'default', $force = false, &$found = null) {
+            return $this->read_key($key, $group, $force, $found);
+        }
+
+        /** Resolve local tiers and policies first. A bulk caller collects only outstanding Redis reads. */
+        private function read_key($key, $group, $force, &$found, &$pending = null) {
             $group = $group ?: 'default';
             $start_time = microtime(true);
 
@@ -3709,56 +3714,66 @@ if (!class_exists('WP_Object_Cache')) {
                 $redis_start = microtime(true);
                 $val = $this->local_tier_fetch($group, $key, $k);
                 $from_tier = ($val !== null);
+                if (!$from_tier && $pending !== null) {
+                    $pending[$key] = $k;
+                    $found = false;
+                    return false;
+                }
                 if (!$from_tier) { $val = $this->redis->get($k); }
                 $redis_time = (microtime(true) - $redis_start) * 1000;
-                
-                if ($val === false || $val === null) { 
-                    if ($cron_lock_fallback !== null) { $found = true; return $cron_lock_fallback; }
-                    $found = false; 
-                    $this->stat_inc('redis_misses');
-                    $this->prof_log('REDIS_MISS', $group . ':' . $key, (microtime(true) - $start_time) * 1000, sprintf(' redis=%.1fms', $redis_time));
-                    return false; 
-                }
-                
-                $out = $this->decode_from_store($val);
 
-                // Value was not written by this drop-in (foreign serializer/compression,
-                // stale wire version, or corruption). Treat as a miss so WordPress
-                // regenerates from the DB instead of receiving a corrupt type
-                // (e.g. a string where a WP_Term/WP_Post object is expected).
-                if ($out === $this->decode_miss_token()) {
-                    $found = false;
-                    $this->stat_inc('foreign_format_misses');
-                    $this->prof_log('FOREIGN_FORMAT_MISS', $group . ':' . $key, (microtime(true) - $start_time) * 1000, sprintf(' redis=%.1fms', $redis_time));
-                    return false;
-                }
-
-                if ($this->should_block_post_object_persistence($group, $out)) {
-                    $found = false;
-                    $this->prof_log('SKIP_POST_OBJECT', $group . ':' . $key, (microtime(true) - $start_time) * 1000);
-                    return false;
-                }
-
-                // Never serve non-published post objects to guests
-                if (!$this->bypass && is_object($out) && isset($out->post_status) && $out->post_status !== 'publish') {
-                    $found = false; 
-                    $this->prof_log('UNPUBLISHED_POST', $group . ':' . $key, (microtime(true) - $start_time) * 1000);
-                    return false;
-                }
-
-                $this->runtime_set($group, $key, $out);
-                if (!$from_tier) { $this->local_tier_store($group, $key, $k, $val); }
-                $found = true; 
-                $this->stat_inc('redis_hits');
-                $this->prof_log('REDIS_HIT', $group . ':' . $key, (microtime(true) - $start_time) * 1000, sprintf(' redis=%.1fms', $redis_time));
-                return $out;
-            } catch (\Throwable $e) { 
-                $this->bypass = true; 
-                $found = false; 
+                return $this->finish_read($key, $group, $k, $val, $from_tier, $cron_lock_fallback, $start_time, $redis_time, $found);
+            } catch (\Throwable $e) {
+                $this->bypass = true;
+                $found = false;
                 $this->stat_inc('redis_errors');
                 $this->prof_log('REDIS_ERROR', $group . ':' . $key, (microtime(true) - $start_time) * 1000, ' err=' . $e->getMessage());
-                return false; 
+                return false;
             }
+        }
+
+        /** Apply identical wire-format, visibility and local-tier rules to GET and MGET replies. */
+        private function finish_read($key, $group, $k, $val, $from_tier, $cron_lock_fallback, $start_time, $redis_time, &$found) {
+            if ($val === false || $val === null) {
+                if ($cron_lock_fallback !== null) { $found = true; return $cron_lock_fallback; }
+                $found = false;
+                $this->stat_inc('redis_misses');
+                $this->prof_log('REDIS_MISS', $group . ':' . $key, (microtime(true) - $start_time) * 1000, sprintf(' redis=%.1fms', $redis_time));
+                return false;
+            }
+
+            $out = $this->decode_from_store($val);
+
+            // Value was not written by this drop-in (foreign serializer/compression,
+            // stale wire version, or corruption). Treat as a miss so WordPress
+            // regenerates from the DB instead of receiving a corrupt type
+            // (e.g. a string where a WP_Term/WP_Post object is expected).
+            if ($out === $this->decode_miss_token()) {
+                $found = false;
+                $this->stat_inc('foreign_format_misses');
+                $this->prof_log('FOREIGN_FORMAT_MISS', $group . ':' . $key, (microtime(true) - $start_time) * 1000, sprintf(' redis=%.1fms', $redis_time));
+                return false;
+            }
+
+            if ($this->should_block_post_object_persistence($group, $out)) {
+                $found = false;
+                $this->prof_log('SKIP_POST_OBJECT', $group . ':' . $key, (microtime(true) - $start_time) * 1000);
+                return false;
+            }
+
+            // Never serve non-published post objects to guests
+            if (!$this->bypass && is_object($out) && isset($out->post_status) && $out->post_status !== 'publish') {
+                $found = false;
+                $this->prof_log('UNPUBLISHED_POST', $group . ':' . $key, (microtime(true) - $start_time) * 1000);
+                return false;
+            }
+
+            $this->runtime_set($group, $key, $out);
+            if (!$from_tier) { $this->local_tier_store($group, $key, $k, $val); }
+            $found = true;
+            $this->stat_inc('redis_hits');
+            $this->prof_log('REDIS_HIT', $group . ':' . $key, (microtime(true) - $start_time) * 1000, sprintf(' redis=%.1fms', $redis_time));
+            return $out;
         }
 
         // Unique sentinel returned by decode_from_store() when a stored value is not
@@ -3833,15 +3848,15 @@ if (!class_exists('WP_Object_Cache')) {
         public function delete($key, $group = 'default', $time = 0) {
             $group = $group ?: 'default';
 
+            if ($this->is_excluded_group($group)) {
+                $exists = isset($this->runtime[$group]) && array_key_exists($key, $this->runtime[$group]);
+                unset($this->runtime[$group][$key]);
+                return $exists;
+            }
+
             if ($this->use_runtime_only_mode()) {
                 unset($this->runtime[$group][$key]);
                 $this->invalidate_persistent($group, $key);
-                return true;
-            }
-
-            // Excluded groups: no-op but return success
-            if ($this->is_excluded_group($group)) {
-                unset($this->runtime[$group][$key]);
                 return true;
             }
 
@@ -4013,6 +4028,7 @@ if (!class_exists('WP_Object_Cache')) {
             $lock = ($group === 'transient') ? ($this->runtime['transient']['doing_cron'] ?? null) : null;
             unset($this->runtime[$group]);
             if ($lock !== null) { $this->runtime['transient']['doing_cron'] = $lock; }
+            if ($this->is_excluded_group($group)) return true;
             if ($this->local_tier && $this->local_tier->wants($group, '')) { $this->local_tier->clear(); }
             
             if ($this->redis === null && $this->connect_error !== null) { $this->note_missed_write(); }
@@ -4045,12 +4061,65 @@ if (!class_exists('WP_Object_Cache')) {
          */
         public function get_multiple($keys, $group = 'default', $force = false) {
             $group = $group ?: 'default';
+            $keys = (array) $keys;
             $results = [];
-            
-            foreach ((array)$keys as $key) {
-                $results[$key] = $this->get($key, $group, $force);
+
+            // Native phpredis (including Sentinel primaries) can read a batch in one trip.
+            // Cluster keys can span slots, while APCu and runtime-only requests already read locally.
+            // Some transient and event values can be several MiB each. Keep their scalar path,
+            // including its special forced-read fallback for the cron lock.
+            if (!($this->redis instanceof \Redis) || $this->use_runtime_only_mode() || count($keys) < 2
+                || in_array($group, ['transient', 'ace_events', 'ace_te'], true)) {
+                foreach ($keys as $key) {
+                    $results[$key] = $this->get($key, $group, $force);
+                }
+                return $results;
             }
-            
+
+            // Bound temporary reply memory, especially for options which may each be up to 1 MiB.
+            $batch_size = $group === 'options' ? 4 : 64;
+            foreach (array_chunk($keys, $batch_size) as $chunk) {
+                $pending = [];
+                $was_bypassed = $this->bypass;
+                foreach ($chunk as $key) {
+                    $results[$key] = $this->read_key($key, $group, $force, $found, $pending);
+                }
+                if (!$pending) { continue; }
+
+                $started = microtime(true);
+                try {
+                    // A preceding local-tier failure may have switched this request to bypass.
+                    $values = $this->bypass === $was_bypassed ? $this->redis->mGet(array_values($pending)) : false;
+                    if (!is_array($values) || count($values) !== count($pending)) {
+                        throw new \UnexpectedValueException('Incomplete bulk cache response');
+                    }
+                } catch (\Throwable $error) {
+                    // Some Redis ACLs permit GET but disable MGET. Keep the existing GET
+                    // failure and bypass behaviour, and never trust a partially returned batch.
+                    foreach ($pending as $key => $storage_key) {
+                        $results[$key] = $this->get($key, $group, $force);
+                    }
+                    continue;
+                }
+
+                $redis_ms = (microtime(true) - $started) * 1000;
+                $index = 0;
+                foreach ($pending as $key => $storage_key) {
+                    if ($this->bypass !== $was_bypassed) {
+                        $results[$key] = $this->get($key, $group, $force);
+                        continue;
+                    }
+                    try {
+                        $results[$key] = $this->finish_read($key, $group, $storage_key, $values[$index], false, null, $started, $redis_ms, $found);
+                    } catch (\Throwable $error) {
+                        $this->bypass = true;
+                        $this->stat_inc('redis_errors');
+                        $results[$key] = false;
+                    }
+                    ++$index;
+                }
+                unset($values); // Release the old replies before fetching the next batch.
+            }
             return $results;
         }
 
@@ -4102,18 +4171,14 @@ if (!class_exists('WP_Object_Cache')) {
         public function incr($key, $offset = 1, $group = 'default') {
             $group = $group ?: 'default';
             
-            // For excluded groups, try to get from runtime and increment
             if ($this->is_excluded_group($group)) {
                 $current = $this->runtime_get($group, $key, $found);
-                if ($found && is_numeric($current)) {
-                    $new_value = $current + $offset;
-                    $this->runtime_set($group, $key, $new_value);
-                    $this->invalidate_persistent($group, $key);
-                    return $new_value;
-                }
-                return false;
+                if (!$found) { return false; }
+                $new_value = max(0, (is_numeric($current) ? $current : 0) + (int) $offset);
+                $this->runtime_set($group, $key, $new_value);
+                return $new_value;
             }
-            
+
             if (!$this->can_persist_to_redis($group, $key)) {
                 // Fallback to runtime increment
                 $current = $this->runtime_get($group, $key, $found);
@@ -4159,18 +4224,14 @@ if (!class_exists('WP_Object_Cache')) {
         public function decr($key, $offset = 1, $group = 'default') {
             $group = $group ?: 'default';
             
-            // For excluded groups, try to get from runtime and decrement
             if ($this->is_excluded_group($group)) {
                 $current = $this->runtime_get($group, $key, $found);
-                if ($found && is_numeric($current)) {
-                    $new_value = $current - $offset;
-                    $this->runtime_set($group, $key, $new_value);
-                    $this->invalidate_persistent($group, $key);
-                    return $new_value;
-                }
-                return false;
+                if (!$found) { return false; }
+                $new_value = max(0, (is_numeric($current) ? $current : 0) - (int) $offset);
+                $this->runtime_set($group, $key, $new_value);
+                return $new_value;
             }
-            
+
             if (!$this->can_persist_to_redis($group, $key)) {
                 // Fallback to runtime decrement
                 $current = $this->runtime_get($group, $key, $found);

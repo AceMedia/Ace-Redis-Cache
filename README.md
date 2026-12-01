@@ -10,7 +10,7 @@
 
 # Ace Redis Cache
 
-<a href="readme.txt"><img alt="Version 0.13.1" src="https://img.shields.io/badge/version-0.13.1-f39510?style=flat-square&labelColor=1b1d1e"></a>
+<a href="readme.txt"><img alt="Version 0.14.0" src="https://img.shields.io/badge/version-0.14.0-f39510?style=flat-square&labelColor=1b1d1e"></a>
 <a href="https://wordpress.org/"><img alt="WordPress 5.0 or later" src="https://img.shields.io/badge/WordPress-5.0%2B-f39510?style=flat-square&labelColor=1b1d1e"></a>
 <a href="https://www.php.net/"><img alt="PHP 7.4 to 8.6" src="https://img.shields.io/badge/PHP-7.4%20to%208.6-f39510?style=flat-square&labelColor=1b1d1e"></a>
 <a href="https://github.com/AceMedia/Ace-Redis-Cache/wiki/Requirements-and-hosting"><img alt="Redis recommended" src="https://img.shields.io/badge/Redis-recommended-f39510?style=flat-square&labelColor=1b1d1e"></a>
@@ -35,6 +35,16 @@ Everything is in the free plugin. There is no premium version, no licence key an
 | **Miss** | A freshly rendered page, which is then stored | One full render, helped by the object cache |
 
 The **page cache** stores whole pages. The **object cache** stores the posts, terms, options and transients WordPress would otherwise fetch again on every request. Use either, or both.
+
+## What’s new in 0.14.0
+
+On standalone Redis and Sentinel primaries, bulk object reads collect outstanding keys into bounded batches after checking the request cache and local tier. The drop-in uses the existing read path for Redis Cluster, APCu and large transient values.
+
+Groups registered with `wp_cache_add_non_persistent_groups()` stay in the current request, including on forced reads. When a flush overlaps background clean-up, the clean-up retains objects warmed in the new generation.
+
+Theme developers can measure a public URL in Chromium and let ARC raise the priority of its existing responsive image on guest page-cache fills. Lens and the browser keep choosing the image format and size. See the [measurement and canary instructions](examples/measured-lcp-images.md).
+
+The [archive benchmark](tests/benchmark-object-bulk-archive.sh) compares a full WordPress listing across two drop-ins. A separate [object prefetch experiment](tests/archive-prefetch/README.md) found that the standard category archive already fetched its terms in two batches. Predictive object prefetch remains a test fixture.
 
 ## What’s new in 0.13.1
 

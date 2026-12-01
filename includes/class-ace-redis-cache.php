@@ -1580,6 +1580,10 @@ class AceRedisCache {
                     $content = CriticalCss::apply($content);
                     $cache_version = $content;
                 }
+                if (!$li && $cache_version === $content && current_theme_supports('aceredis-measured-lcp')) {
+                    $content = MeasuredImage::apply($content);
+                    $cache_version = $content;
+                }
                 $this->cache_manager->set_with_minification($cache_key, $cache_version, $this->minification, $this->page_cache_physical_ttl());
                 // Store precise stored_at meta side key (sparse small JSON)
                 try {

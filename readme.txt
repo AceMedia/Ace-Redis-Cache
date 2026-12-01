@@ -4,7 +4,7 @@ Tags: cache, redis, performance, object cache, page cache
 Requires at least: 5.0
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 0.13.1
+Stable tag: 0.14.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -189,6 +189,13 @@ Under Caching, enable Offline home page and enter a short public message. Visit 
 An existing application manifest or overlapping service worker takes priority. If a custom web app registers its own worker elsewhere in the same path, return true from the aceredis_offline_provider_active filter. On multisite, list the site IDs that should opt in. Each site uses its own scope and cache. The root of a path-based network is excluded so its worker cannot control sibling sites. Turning the setting off retires ARC’s registration on the next browser update or online home-page status check. Existing offline browsers need to reconnect to receive the change.
 
 == Changelog ==
+
+= 0.14.0 =
+* Batch eligible WordPress object reads on standalone Redis and Sentinel primaries. Redis Cluster, APCu and larger transient values retain their existing read paths.
+* Honour groups registered as non-persistent for single and bulk reads, writes and group flushes.
+* Keep freshly warmed objects when a flush overlaps background clean-up of older cache generations.
+* Let themes opt in to prioritising a measured LCP image on guest page-cache fills. The source checkout includes the browser measurement tool. Existing responsive image sources and Lens formats are preserved.
+* Add a reproducible public archive prefetch benchmark to the source repository. The reference archive already loads its terms in two batches, so predictive object prefetch remains an experiment.
 
 = 0.13.1 =
 * Switch public edge fragments on or off in the Varnish settings. Existing token-configured sites retain their previous behaviour until the setting is saved.
@@ -381,4 +388,4 @@ Cloudflare (optional, off by default). This plugin can ask Cloudflare to clear i
 
 OPcache command line commands send a signed request to this site's own address, so that the web server acts on its own OPcache. Nothing is sent anywhere else.
 
-JavaScript and CSS sources are included under assets/src. The [source for this release](https://github.com/AceMedia/Ace-Redis-Cache/tree/v0.13.1) includes package.json and webpack.config.js for rebuilding the distributed assets with npm ci and npm run build.
+JavaScript and CSS sources are included under assets/src. The [source for this release](https://github.com/AceMedia/Ace-Redis-Cache/tree/v0.14.0) includes package.json and webpack.config.js for rebuilding the distributed assets with npm ci and npm run build.

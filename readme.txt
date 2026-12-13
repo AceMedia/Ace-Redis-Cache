@@ -4,7 +4,7 @@ Tags: cache, redis, performance, object cache, page cache
 Requires at least: 5.0
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 0.14.0
+Stable tag: 0.14.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -189,6 +189,10 @@ Under Caching, enable Offline home page and enter a short public message. Visit 
 An existing application manifest or overlapping service worker takes priority. If a custom web app registers its own worker elsewhere in the same path, return true from the aceredis_offline_provider_active filter. On multisite, list the site IDs that should opt in. Each site uses its own scope and cache. The root of a path-based network is excluded so its worker cannot control sibling sites. Turning the setting off retires ARC’s registration on the next browser update or online home-page status check. Existing offline browsers need to reconnect to receive the change.
 
 == Changelog ==
+
+= 0.14.1 =
+* Keep the page cache when a new image is uploaded alongside Ace Image Enhancer. Only a change to an existing image, a deleted image or a format change now retires cached pages.
+* Remove pages from a superseded image revision from Redis shortly after the revision changes, instead of leaving them until they expire.
 
 = 0.14.0 =
 * Batch eligible WordPress object reads on standalone Redis and Sentinel primaries. Redis Cluster, APCu and larger transient values retain their existing read paths.

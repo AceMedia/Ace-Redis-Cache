@@ -129,6 +129,30 @@ final class ImageCompanion {
             OutageMarker::note();
         }
         do_action('aceredis_cache_cleared', 'image_markup');
+        // Pages keyed to the previous revision can never be served again: drop them soon
+        // after, rather than leaving them in Redis until their own lifetime runs out.
+        if (!wp_next_scheduled(self::SWEEP_HOOK)) {
+            wp_schedule_single_event(time() + 60, self::SWEEP_HOOK);
+        }
+    }
+
+    private const SWEEP_HOOK = 'aceredis_image_companion_sweep';
+
+    /** Delete this site's page entries whose image revision is no longer the current one. */
+    public static function sweep($manager) {
+        $host = strtolower((string) wp_parse_url(home_url('/'), PHP_URL_HOST));
+        $current = (string) get_option(self::REVISION_OPTION, '');
+        if ($host === '' || $current === '') {
+            return 0;
+        }
+        $marker = 'arcimg-' . self::scope() . '-';
+        $dead = [];
+        foreach ($manager->scan_keys('*:' . $host . ':*' . $marker . '*') as $key) {
+            if (preg_match('/' . $marker . '(0|[0-9a-f]{32})(?:$|:)/', (string) $key, $match) && $match[1] !== $current) {
+                $dead[] = $key;
+            }
+        }
+        return $dead ? (int) $manager->delete_keys_chunked($dead) : 0;
     }
 
     /** Metadata fields used to build URLs, srcsets and image dimensions. */
@@ -218,7 +242,20 @@ final class ImageCompanion {
                 $queue();
             }
         };
-        add_action('added_post_meta', $modified, 10, 3);
+        add_action('added_post_meta', static function ($meta_id, $id, $key) use ($modified, &$new_attachments) {
+            // WordPress stores a new upload's file path before it fires add_attachment. A first
+            // file path means no cached page can show this image yet, so treat it as a new upload.
+            if ($key === '_wp_attached_file') {
+                if (class_exists('Ace_Image_Enhancer', false)) {
+                    $new_attachments[get_current_blog_id()][$id] = true;
+                }
+                return;
+            }
+            $modified($meta_id, $id, $key);
+        }, 10, 3);
+        add_action(self::SWEEP_HOOK, static function () use ($get_manager) {
+            self::sweep($get_manager());
+        });
         add_action('deleted_post_meta', $modified, 10, 3);
         add_action('updated_post_meta', static function ($meta_id, $id, $key) use ($modified, &$changing) {
             if ($key !== '_wp_attachment_metadata' || !empty($changing[get_current_blog_id()][$id])) {

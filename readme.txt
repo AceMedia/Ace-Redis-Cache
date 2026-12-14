@@ -392,4 +392,4 @@ Cloudflare (optional, off by default). This plugin can ask Cloudflare to clear i
 
 OPcache command line commands send a signed request to this site's own address, so that the web server acts on its own OPcache. Nothing is sent anywhere else.
 
-JavaScript and CSS sources are included under assets/src. The [source for this release](https://github.com/AceMedia/Ace-Redis-Cache/tree/v0.14.0) includes package.json and webpack.config.js for rebuilding the distributed assets with npm ci and npm run build.
+JavaScript and CSS sources are included under assets/src. The [source for this release](https://github.com/AceMedia/Ace-Redis-Cache/tree/v0.14.1) includes package.json and webpack.config.js for rebuilding the distributed assets with npm ci and npm run build.

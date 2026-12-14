@@ -3760,12 +3760,33 @@ class AceRedisCache {
     }
 
     /**
+     * Where background page renders are sent. Behind a CDN or firewall that turns away a server's
+     * own requests, a page marked stale by an edit was never replaced, so visitors kept the old
+     * copy. ACEREDIS_EARLY_REFRESH_ADDR (e.g. '127.0.0.1') sends them straight to this web server,
+     * as it already does for the early block render. Only this site's own host is redirected.
+     *
+     * @return string[] CURLOPT_RESOLVE entries; empty to use the site's public address.
+     */
+    private function prime_resolve_entries() {
+        if (!defined('ACEREDIS_EARLY_REFRESH_ADDR') || !is_string(ACEREDIS_EARLY_REFRESH_ADDR) || ACEREDIS_EARLY_REFRESH_ADDR === ''
+            || !defined('CURLOPT_RESOLVE')) {
+            return [];
+        }
+        $host = (string) wp_parse_url(home_url(), PHP_URL_HOST);
+        if ($host === '') {
+            return [];
+        }
+        return [$host . ':443:' . ACEREDIS_EARLY_REFRESH_ADDR, $host . ':80:' . ACEREDIS_EARLY_REFRESH_ADDR];
+    }
+
+    /**
      * Fetch queued URLs as the refresher: a primer header (so both cache layers re-render and
      * re-store rather than serve), several at once when asked. A URL queued with #mobile is the
      * mobile copy of that page and is fetched with a mobile user agent, because the page key
      * carries the device: a desktop-only refresh never replaced what phones were being served.
      */
     private function prime_fetch(array $urls, array $args) {
+        $resolve = $this->prime_resolve_entries();
         $mobile_ua = 'Mozilla/5.0 (Linux; Android 14; Mobile) ' . $args['user-agent'];
         if (count($urls) > 1 && class_exists('WpOrg\\Requests\\Requests')) {
             $requests = [];
@@ -3786,8 +3807,14 @@ class AceRedisCache {
             // Requests' multi path never applies 'verify' => false to its sub-handles (only the
             // single-request path does), so apply the same setting through its own hook.
             $multi_options = [];
+            $hooks = new \WpOrg\Requests\Hooks();
+            if ($resolve) {
+                $hooks->register('curl.before_multi_add', function (&$handle) use ($resolve) {
+                    curl_setopt($handle, CURLOPT_RESOLVE, $resolve); // phpcs:ignore WordPress.WP.AlternativeFunctions.curl_curl_setopt -- Send this site's own background render to the address set in wp-config.php.
+                });
+                $multi_options['hooks'] = $hooks;
+            }
             if (empty($args['sslverify'])) {
-                $hooks = new \WpOrg\Requests\Hooks();
                 $hooks->register('curl.before_multi_add', function (&$handle) {
                     curl_setopt($handle, CURLOPT_SSL_VERIFYPEER, 0); // phpcs:ignore WordPress.WP.AlternativeFunctions.curl_curl_setopt -- Configure the existing WordPress Requests transport hook for administrator-selected primer settings.
                     curl_setopt($handle, CURLOPT_SSL_VERIFYHOST, 0); // phpcs:ignore WordPress.WP.AlternativeFunctions.curl_curl_setopt -- Configure the existing WordPress Requests transport hook for administrator-selected primer settings.
@@ -3803,6 +3830,9 @@ class AceRedisCache {
             }
             return;
         }
+        $pin = static function ($handle) use ($resolve) {
+            curl_setopt($handle, CURLOPT_RESOLVE, $resolve); // phpcs:ignore WordPress.WP.AlternativeFunctions.curl_curl_setopt -- Send this site's own background render to the address set in wp-config.php.
+        };
         foreach ($urls as $url) {
             list($fetch_url, $device) = $this->split_prime_url($url);
             $request_args = $args;
@@ -3810,6 +3840,9 @@ class AceRedisCache {
                 $request_args['user-agent'] = $mobile_ua;
             }
             try {
+                if ($resolve) {
+                    add_action('http_api_curl', $pin);
+                }
                 $resp = wp_remote_get($fetch_url, $request_args);
                 if (is_wp_error($resp) && defined('WP_DEBUG') && WP_DEBUG) {
                     Logger::problem('AceRedisCache sitemap prime failed: ' . $url . ' error=' . $resp->get_error_message());
@@ -3817,6 +3850,10 @@ class AceRedisCache {
             } catch (\Throwable $t) {
                 if (defined('WP_DEBUG') && WP_DEBUG) {
                     Logger::problem('AceRedisCache sitemap prime exception: ' . $url . ' error=' . $t->getMessage());
+                }
+            } finally {
+                if ($resolve) {
+                    remove_action('http_api_curl', $pin);
                 }
             }
         }

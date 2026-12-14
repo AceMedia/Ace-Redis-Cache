@@ -4,7 +4,7 @@ Tags: cache, redis, performance, object cache, page cache
 Requires at least: 5.0
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 0.15.0
+Stable tag: 0.15.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -190,6 +190,9 @@ An existing application manifest or overlapping service worker takes priority. I
 
 == Changelog ==
 
+= 0.15.1 =
+* Refresh edited pages behind a CDN or firewall: background page renders now use ACEREDIS_EARLY_REFRESH_ADDR too. Without it a firewall could turn them away, so a page changed by an edit, or by saving a synced pattern it shows, kept its old copy.
+
 = 0.15.0 =
 * Read ahead on page views: the object cache remembers which entries each section of the site uses and fetches them in a few batches instead of one at a time. A busy front page went from 533 Redis commands to 37. Standalone Redis and Sentinel primaries only. Define ACEREDIS_OC_PRELOAD as false to turn it off.
 * Share WordPress's list of options that do not exist between requests, so pages no longer query the database for each one. Adding an option retires the list at once, and it lives for 10 minutes at most. ACEREDIS_OC_NOTOPTIONS_TTL changes that; 0 turns sharing off.
@@ -322,7 +325,7 @@ An existing application manifest or overlapping service worker takes priority. I
 
 = 0.9.5 =
 * Pages with live blocks are served before WordPress boots on cluster-mode servers too (ElastiCache Serverless, for one). The drop-in read each block's copies with one MGET, which such a server refuses when the keys hash to different slots, and they always do, so every such page went to WordPress there. The copies are now read with one GET per key in a single pipeline.
-* `ACEREDIS_EARLY_REFRESH_ADDR` (e.g. `'127.0.0.1'`) sends the background block render straight to this web server. Without it the render goes out by the site's public name, which a CDN or WAF in front of the site may turn away.
+* `ACEREDIS_EARLY_REFRESH_ADDR` (e.g. `'127.0.0.1'`) sends the background block and page renders straight to this web server. Without it the render goes out by the site's public name, which a CDN or WAF in front of the site may turn away.
 
 = 0.9.4 =
 * A page with a live block no longer makes the first visitor after the block's microcache copy expires wait for WordPress to boot. WordPress keeps an older copy of each live block as well (ten minutes by default, filter `aceredis_dynamic_stale_ttl`); when only that one is left the page is served with it before WordPress boots, and once the visitor has their response the block is rendered again in the background. At most one background render per block every 20 seconds. Needs PHP-FPM and curl; without them, or with `ACEREDIS_EARLY_STALE_BLOCKS` defined false, such a request goes to WordPress as before.
@@ -399,4 +402,4 @@ Cloudflare (optional, off by default). This plugin can ask Cloudflare to clear i
 
 OPcache command line commands send a signed request to this site's own address, so that the web server acts on its own OPcache. Nothing is sent anywhere else.
 
-JavaScript and CSS sources are included under assets/src. The [source for this release](https://github.com/AceMedia/Ace-Redis-Cache/tree/v0.15.0) includes package.json and webpack.config.js for rebuilding the distributed assets with npm ci and npm run build.
+JavaScript and CSS sources are included under assets/src. The [source for this release](https://github.com/AceMedia/Ace-Redis-Cache/tree/v0.15.1) includes package.json and webpack.config.js for rebuilding the distributed assets with npm ci and npm run build.

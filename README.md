@@ -10,7 +10,7 @@
 
 # Ace Redis Cache
 
-<a href="readme.txt"><img alt="Version 0.15.0" src="https://img.shields.io/badge/version-0.15.0-f39510?style=flat-square&labelColor=1b1d1e"></a>
+<a href="readme.txt"><img alt="Version 0.15.1" src="https://img.shields.io/badge/version-0.15.1-f39510?style=flat-square&labelColor=1b1d1e"></a>
 <a href="https://wordpress.org/"><img alt="WordPress 5.0 or later" src="https://img.shields.io/badge/WordPress-5.0%2B-f39510?style=flat-square&labelColor=1b1d1e"></a>
 <a href="https://www.php.net/"><img alt="PHP 7.4 to 8.6" src="https://img.shields.io/badge/PHP-7.4%20to%208.6-f39510?style=flat-square&labelColor=1b1d1e"></a>
 <a href="https://github.com/AceMedia/Ace-Redis-Cache/wiki/Requirements-and-hosting"><img alt="Redis recommended" src="https://img.shields.io/badge/Redis-recommended-f39510?style=flat-square&labelColor=1b1d1e"></a>
@@ -187,7 +187,7 @@ All optional. The drop-ins run before WordPress has read its settings, so anythi
 | `ACEREDIS_EARLY_SERVE` | `true` serves page cache hits from the drop-in, before WordPress boots. Without it the drop-in only reports what it would have done, in the `X-Ace-Early` header. |
 | `ACEREDIS_EARLY_STALE` | `false` sends stale pages to WordPress instead of serving the stored copy from the drop-in. |
 | `ACEREDIS_EARLY_STALE_BLOCKS` | `false` stops the drop-in filling live blocks from their older copies. |
-| `ACEREDIS_EARLY_REFRESH_ADDR` | Address (for example `'127.0.0.1'`) the background block render is sent to, for sites behind a CDN or firewall that would turn the request away. |
+| `ACEREDIS_EARLY_REFRESH_ADDR` | Address (for example `'127.0.0.1'`) background block and page renders are sent to, for sites behind a CDN or firewall that would turn the request away. |
 | `ACEREDIS_EXIT_ON_HIT` | `false` lets WordPress carry on after a page cache hit. Default `true`. |
 | `ACEREDIS_BLOCK_CACHE` | `true` or `false` overrides the block cache setting. |
 | `ACEREDIS_VARNISH` | `true`, `false` or `'auto'`. Wins over the Varnish setting. |

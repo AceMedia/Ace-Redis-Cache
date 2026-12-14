@@ -2101,6 +2101,20 @@ if (!class_exists('WP_Object_Cache')) {
         // are all DB-derived, so expiry just forces a cheap regeneration on the next miss.
         private const DEFAULT_TTL = 86400; // 1 day
 
+        // How long the shared list of options that do not exist may live (load_notoptions()).
+        // Short, because an option inserted with plain SQL, or by a PHP without phpredis, cannot
+        // change its token. ACEREDIS_OC_NOTOPTIONS_TTL overrides; 0 keeps the list per request.
+        private const NOTOPTIONS_TTL = 600;
+        private const NOTOPTIONS_MAX = 2000;
+
+        // Preloading (preload_take()). ACEREDIS_OC_PRELOAD=false turns it off.
+        private const PRELOAD_MAX_KEYS = 1500;
+        private const PRELOAD_BATCH = 200;
+        private const PRELOAD_MAX_SCORE = 3;
+        private const PRELOAD_MIN_SCORE = 2;
+        // Transients hold locks and, like the two event groups, values of several MiB.
+        private const PRELOAD_SKIP_GROUPS = ['transient', 'site-transient', 'ace_events', 'ace_te'];
+
         // Maximum TTL (seconds) for any object-cache write, explicit expiries included.
         // Plugins ask for week-long transients, so on the shared Redis instance keys averaged
         // six day TTLs and cold entries crowded out the working set. Every write path clamps
@@ -2200,6 +2214,14 @@ if (!class_exists('WP_Object_Cache')) {
         protected $admin_read_mode = false;  // wp-admin screens: the same read-only mode, when the setting is on
         protected $plugin_settings_loaded = false;
         protected $plugin_settings_row = null;
+        protected $notoptions_token = null;  // see load_notoptions(): string, null (none in Redis) or false (do not save)
+        protected $notoptions_loaded = false;
+        protected $notoptions_dirty = false;
+        protected $preloaded = null;         // storage key => raw reply, null until the first read; see preload_take()
+        protected $preload_names = [];       // the saved list this request started with: group => key => score
+        protected $preload_used = [];        // group => key => true, shared entries this request read or filled
+        protected $preload_learn = true;     // false once the request has touched another site
+        protected $mget_refused = false;     // see read_batch()
         protected $redis_loaded = []; // group => key => md5 of what Redis handed us this request
         protected $signed_in = false;
         protected $max_value_bytes = self::MAX_VALUE_BYTES_DEFAULT;
@@ -2486,6 +2508,9 @@ if (!class_exists('WP_Object_Cache')) {
             // Lazy clean-up of keys from superseded generations (#27).
             add_action('aceredis_purge_stale_generations', [$this, 'purge_stale_generations']);
             add_action('init', [$this, 'schedule_generation_purge']);
+            add_action('added_option', [$this, 'forget_notoptions']);
+            add_action('shutdown', [$this, 'save_notoptions'], 997);
+            add_action('shutdown', [$this, 'save_preload_names'], 998);
             add_action('shutdown', [$this, 'flush_pending_post_changes'], 999);
             add_action('shutdown', [$this, 'schedule_stale_purge_soon'], 1000);
         }
@@ -2801,6 +2826,7 @@ if (!class_exists('WP_Object_Cache')) {
         }
 
         protected function local_tier_forget($group, $key, $k) {
+            unset($this->preloaded[$k]); // Every write to a shared key comes through here.
             if ($this->local_tier) { $this->local_tier->forget($group ?: 'default', $key, $k); }
         }
 
@@ -3345,7 +3371,8 @@ if (!class_exists('WP_Object_Cache')) {
             if (!$this->is_persistent_group($group) || $this->is_bypass_group($group) || $this->is_excluded_group($group)) { return false; }
             if ($group === 'options' && isset(self::SETTINGS_KEYS[$key])) { return false; }
             try {
-                $raw = $this->redis->get($this->k($key, $group));
+                $k = $this->k($key, $group);
+                if (!$this->preload_take($group, $k, $raw)) { $raw = $this->redis->get($k); }
             } catch (\Throwable $e) {
                 $this->stat_inc('redis_errors');
                 return false;
@@ -3386,7 +3413,7 @@ if (!class_exists('WP_Object_Cache')) {
                 if (isset(self::SETTINGS_KEYS[$key])) {
                     return $this->bypass; // Only exclude during bypass
                 }
-                // notoptions is per-request bookkeeping and must never be shared.
+                // notoptions has its own shared copy, guarded by a token: see load_notoptions().
                 if ($key === 'notoptions') {
                     return true;
                 }
@@ -3457,10 +3484,247 @@ if (!class_exists('WP_Object_Cache')) {
             return true;
         }
 
+        // ------- The list of options that do not exist -------
+
+        private function is_notoptions($group, $key) {
+            return $group === 'options' && $key === 'notoptions';
+        }
+
+        protected function notoptions_ttl() {
+            return defined('ACEREDIS_OC_NOTOPTIONS_TTL') ? (int) ACEREDIS_OC_NOTOPTIONS_TTL : self::NOTOPTIONS_TTL;
+        }
+
+        /** Whether the list may live in the shared store at all. */
+        protected function notoptions_shareable() {
+            return $this->notoptions_ttl() > 0 && $this->is_persistent_group('options')
+                && !$this->is_bypass_group('options') && !$this->is_excluded_group('options');
+        }
+
+        /**
+         * WordPress's notoptions list: this request's copy, else the shared one.
+         *
+         * Sharing the bare list is unsafe. A request that read it, then saved it after another
+         * process had added one of those options, would hide the new option from every visitor.
+         * So the list carries the value `options:notoptions_token` had when its request first
+         * looked, and adding any option changes that token (forget_notoptions()). A list whose
+         * token is not the current one is ignored, however late it was written.
+         */
+        protected function load_notoptions(&$found) {
+            $list = $this->runtime_get('options', 'notoptions', $found);
+            if ($found || $this->notoptions_loaded) { return $list; }
+            $may_read = $this->runtime_only_mode ? $this->member_read_mode : (!$this->bypass || $this->wc_read_mode);
+            if (!$may_read || $this->redis === null || !$this->connected || !$this->notoptions_shareable()) { return false; }
+            $this->notoptions_loaded = true;
+            try {
+                $raw = $this->redis->mget([$this->k('notoptions', 'options'), $this->k('notoptions_token', 'options')]);
+                if (!is_array($raw)) { // A clustered endpoint refuses two keys in one command.
+                    $raw = [$this->redis->get($this->k('notoptions', 'options')), $this->redis->get($this->k('notoptions_token', 'options'))];
+                }
+            } catch (\Throwable $e) {
+                $this->stat_inc('redis_errors');
+                $this->notoptions_token = false;
+                return false;
+            }
+            $token = $this->decode_from_store($raw[1]);
+            $this->notoptions_token = is_string($token) && $token !== '' ? $token : null;
+            $saved = $this->decode_from_store($raw[0]);
+            if ($this->notoptions_token === null || !is_array($saved) || ($saved['token'] ?? null) !== $this->notoptions_token || !is_array($saved['names'] ?? null)) {
+                return false;
+            }
+            $list = array_fill_keys($saved['names'], true);
+            $this->runtime_set('options', 'notoptions', $list);
+            $found = true;
+            return $list;
+        }
+
+        /** A name that leaves the list now exists, so the shared list goes; new names wait for shutdown. */
+        protected function store_notoptions($list) {
+            $before = $this->runtime_get('options', 'notoptions', $had);
+            $this->runtime_set('options', 'notoptions', $list);
+            if ($had && is_array($before) && (!is_array($list) || array_diff_key($before, $list))) {
+                $this->forget_notoptions();
+            } elseif (is_array($list) && $list && (!$had || !is_array($before) || count($list) !== count($before))) {
+                $this->notoptions_dirty = true;
+            }
+            return true;
+        }
+
+        /**
+         * An option was added (or someone cleared the list): change the token, from any kind of
+         * request. This request stops sharing its own list, which may predate another process's add.
+         */
+        public function forget_notoptions() {
+            $this->notoptions_token = false;
+            $this->notoptions_loaded = true;
+            if (!$this->notoptions_shareable() || !$this->store_extension()) { return; }
+            if ($this->connect_error !== null || !$this->ensure_redis()) { $this->note_missed_write(); return; }
+            try {
+                $this->redis->setex($this->k('notoptions_token', 'options'), $this->effective_ttl(0), $this->encode_for_store($this->new_token()));
+            } catch (\Throwable $e) { $this->note_missed_write(); }
+        }
+
+        private function new_token() {
+            return bin2hex(random_bytes(8));
+        }
+
+        /** One write per request at most, however many unknown options it met. */
+        public function save_notoptions() {
+            if (!$this->notoptions_dirty || !$this->notoptions_loaded || $this->notoptions_token === false) { return; }
+            $this->notoptions_dirty = false;
+            if ($this->runtime_only_mode || !$this->notoptions_shareable() || !$this->can_persist_to_redis('options', 'notoptions')) { return; }
+            $list = $this->runtime_get('options', 'notoptions', $found);
+            if (!$found || !is_array($list) || count($list) > self::NOTOPTIONS_MAX) { return; }
+            try {
+                if ($this->notoptions_token === null) {
+                    // No token when this request looked. If one exists now, an option was added since.
+                    $token = $this->new_token();
+                    if (!$this->redis->set($this->k('notoptions_token', 'options'), $this->encode_for_store($token), ['nx', 'ex' => $this->effective_ttl(0)])) { return; }
+                    $this->notoptions_token = $token;
+                }
+                $this->redis->setex($this->k('notoptions', 'options'), $this->effective_ttl($this->notoptions_ttl()), $this->encode_for_store(['token' => $this->notoptions_token, 'names' => array_map('strval', array_keys($list))]));
+            } catch (\Throwable $e) { $this->stat_inc('persist_write_errors'); }
+        }
+
+        // ------- Reading ahead -------
+
+        /**
+         * Several values in one round trip. Clustered endpoints behind a plain connection refuse
+         * MGET across slots (false, no exception), so those get one pipelined GET per key.
+         *
+         * @return array|false Replies in key order.
+         */
+        protected function read_batch(array $keys) {
+            if (!$this->mget_refused) {
+                $values = $this->redis->mGet($keys);
+                if (is_array($values) && count($values) === count($keys)) { return $values; }
+            }
+            $pipe = $this->redis->pipeline();
+            try {
+                foreach ($keys as $k) { $pipe->get($k); }
+                $values = $pipe->exec();
+            } catch (\Throwable $e) {
+                try { $this->redis->discard(); } catch (\Throwable $e2) {}
+                throw $e;
+            }
+            if (!is_array($values) || count($values) !== count($keys)) { return false; }
+            $this->mget_refused = true; // Not a passing fault: GET works here and MGET does not.
+            return $values;
+        }
+
+        protected function preload_group($group) {
+            return !in_array($group, self::PRELOAD_SKIP_GROUPS, true) && $this->is_persistent_group($group)
+                && !$this->is_bypass_group($group) && !$this->is_excluded_group($group);
+        }
+
+        /** Read or filled: a page built on an empty cache teaches the next one as well. */
+        private function note_used($group, $key) {
+            if ($this->preload_group($group)) { $this->preload_used[$group][$key] = true; }
+        }
+
+        /** Where this request's list of names lives, or null when it should not read ahead. */
+        protected function preload_key() {
+            $c = $this->request_context;
+            if (!$c || !empty($c['is_cli']) || !empty($c['is_cron']) || !empty($c['is_ajax'])
+                || !in_array($c['method'] ?? '', ['GET', 'HEAD'], true)
+                || (defined('ACEREDIS_OC_PRELOAD') && !ACEREDIS_OC_PRELOAD)
+                || !($this->redis instanceof \Redis)) { return null; }
+            // One list for the front page and one per parent path, so /event/a and /event/b share
+            // what they have in common and the number of lists does not grow with the content.
+            // Outside the generation: it holds names only, which a flush does not make wrong.
+            $path = trim((string) strtok((string) ($_SERVER['REQUEST_URI'] ?? ''), '?'), '/'); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Only hashed into a cache key, never stored or output.
+            $section = $path === '' ? '/' : dirname('/' . $path) . '/*';
+            return $this->namespace . 'preload:' . $this->blog_prefix . md5($section);
+        }
+
+        /**
+         * A page reads a few hundred small entries one at a time, each a round trip. They are
+         * mostly the same ones every time, so the first shared read fetches everything recent
+         * requests for the same part of the site used. Replies wait here and pass through the same
+         * checks as a normal read when asked for; a write drops its reply (local_tier_forget()).
+         *
+         * @return bool Whether $val was filled from the replies read ahead.
+         */
+        protected function preload_take($group, $k, &$val) {
+            if (!$this->preload_group($group)) { return false; }
+            if ($this->preloaded === null) {
+                $this->preloaded = [];
+                try { $this->preload(); } catch (\Throwable $e) { $this->preloaded = []; $this->stat_inc('redis_errors'); }
+            }
+            if (!array_key_exists($k, $this->preloaded)) { return false; }
+            $val = $this->preloaded[$k];
+            unset($this->preloaded[$k]);
+            return true;
+        }
+
+        protected function preload() {
+            $list_key = $this->preload_key();
+            if ($list_key === null) { return; }
+            $names = $this->decode_from_store($this->redis->get($list_key));
+            if (!is_array($names)) { return; }
+            $this->preload_names = $names;
+            $keys = [];
+            foreach ($names as $group => $scores) {
+                if (!is_array($scores) || !$this->preload_group($group)) { continue; }
+                foreach ($scores as $key => $score) {
+                    if ($score >= self::PRELOAD_MIN_SCORE && !(isset($this->runtime[$group]) && array_key_exists($key, $this->runtime[$group]))) {
+                        $keys[] = $this->k($key, $group);
+                    }
+                }
+            }
+            foreach (array_chunk($keys, self::PRELOAD_BATCH) as $chunk) {
+                $values = $this->read_batch($chunk);
+                if ($values === false) { return; }
+                // An entry that has gone is left out: another request may fill it before it is needed.
+                foreach ($values as $i => $value) {
+                    if ($value !== false && $value !== null) { $this->preloaded[$chunk[$i]] = $value; }
+                }
+            }
+            $this->stat_inc('preloaded', count($this->preloaded));
+        }
+
+        /**
+         * Update the list from what this request used. Names gain a point when used and lose one
+         * when not, so entries particular to one page drop out and the list settles; a settled
+         * list is not written again. Only plain, successful guest pages teach it.
+         */
+        public function save_preload_names() {
+            if (!$this->preload_used || !$this->preload_learn || $this->runtime_only_mode || !empty($_GET) || http_response_code() !== 200 // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Only tests whether there is a query string.
+                || !$this->can_persist_to_redis('options')) { return; }
+            $list_key = $this->preload_key();
+            if ($list_key === null) { return; }
+            $first = !$this->preload_names;
+            $ranked = [];
+            foreach ($this->preload_used as $group => $keys) {
+                foreach ($keys as $key => $_) {
+                    $score = $this->preload_names[$group][$key] ?? ($first ? self::PRELOAD_MIN_SCORE - 1 : 0);
+                    $ranked[min(self::PRELOAD_MAX_SCORE, $score + 1)][] = [$group, $key];
+                }
+            }
+            foreach ($this->preload_names as $group => $scores) {
+                foreach ((array) $scores as $key => $score) {
+                    if ($score > 1 && !isset($this->preload_used[$group][$key])) { $ranked[$score - 1][] = [$group, $key]; }
+                }
+            }
+            krsort($ranked);
+            $names = [];
+            $room = self::PRELOAD_MAX_KEYS;
+            foreach ($ranked as $score => $entries) {
+                foreach (array_slice($entries, 0, $room) as $entry) { $names[$entry[0]][$entry[1]] = $score; --$room; }
+            }
+            if ($names == $this->preload_names) { return; } // Order does not matter.
+            try {
+                $this->redis->setex($list_key, $this->effective_ttl(0), $this->encode_for_store($names));
+            } catch (\Throwable $e) { $this->stat_inc('persist_write_errors'); }
+        }
+
         // ------- Core cache API methods -------
 
         public function add($key, $data, $group = 'default', $expire = 0) {
             $group = $group ?: 'default';
+            if ($this->is_notoptions($group, $key)) {
+                $this->load_notoptions($exists);
+                return $exists ? false : $this->store_notoptions($data);
+            }
 
             if ($this->use_runtime_only_mode()) {
                 if (isset($this->runtime[$group]) && array_key_exists($key, $this->runtime[$group])) {
@@ -3496,6 +3760,10 @@ if (!class_exists('WP_Object_Cache')) {
                 if (!isset($this->runtime[$group][$key])) { $this->runtime_set($group, $key, $data); return true; }
                 return false;
             }
+            // Already held by this request, so already there: WordPress re-adds every post of a
+            // query it has just read. An add with an expiry may be a lock that has since run out,
+            // which only Redis can tell.
+            if ((int) $expire <= 0 && isset($this->runtime[$group]) && array_key_exists($key, $this->runtime[$group])) { return false; }
             $k = $this->k($key, $group);
             $payload = $this->encode_for_store($data);
             try {
@@ -3503,6 +3771,7 @@ if (!class_exists('WP_Object_Cache')) {
                 $this->local_tier_forget($group, $key, $k);
                 if ($ok) {
                     $this->runtime_set($group, $key, $data);
+                    $this->note_used($group, $key);
                     $this->stat_inc('persist_writes');
                 }
                 return $ok;
@@ -3512,6 +3781,8 @@ if (!class_exists('WP_Object_Cache')) {
         public function set($key, $data, $group = 'default', $expire = 0) {
             $group = $group ?: 'default';
             $start_time = microtime(true);
+
+            if ($this->is_notoptions($group, $key)) { return $this->store_notoptions($data); }
 
             if ($this->use_runtime_only_mode()) {
                 if ($this->is_shared_transient($group, $key) && $this->ensure_redis()) {
@@ -3562,6 +3833,7 @@ if (!class_exists('WP_Object_Cache')) {
                 $redis_time = (microtime(true) - $redis_start) * 1000;
                 $total_time = (microtime(true) - $start_time) * 1000;
                 if ($result) {
+                    $this->note_used($group, $key);
                     $this->stat_inc('persist_writes');
                 }
                 
@@ -3583,6 +3855,12 @@ if (!class_exists('WP_Object_Cache')) {
         private function read_key($key, $group, $force, &$found, &$pending = null) {
             $group = $group ?: 'default';
             $start_time = microtime(true);
+
+            if ($this->is_notoptions($group, $key)) {
+                $list = $this->load_notoptions($found);
+                if ($found) { $this->stat_inc('local_hits'); }
+                return $list;
+            }
 
             if ($this->use_runtime_only_mode()) {
                 // $force means "skip the local copy and re-read the persistent layer". In runtime-only
@@ -3628,10 +3906,9 @@ if (!class_exists('WP_Object_Cache')) {
                 'notoptions' !== $key
             ) {
                 // Mirror WP 6.8's early notoptions lookup to avoid repeated external cache checks
-                $notoptions = $this->runtime_get('options', 'notoptions', $noto_found);
+                $notoptions = $this->load_notoptions($noto_found);
                 
                 if (!$noto_found) {
-                    // Don't persist notoptions to Redis, keep it only in runtime
                     $notoptions = [];
                     $this->runtime_set('options', 'notoptions', $notoptions);
                 }
@@ -3714,12 +3991,13 @@ if (!class_exists('WP_Object_Cache')) {
                 $redis_start = microtime(true);
                 $val = $this->local_tier_fetch($group, $key, $k);
                 $from_tier = ($val !== null);
-                if (!$from_tier && $pending !== null) {
+                $ahead = !$from_tier && !$force && $this->preload_take($group, $k, $val);
+                if (!$from_tier && !$ahead && $pending !== null) {
                     $pending[$key] = $k;
                     $found = false;
                     return false;
                 }
-                if (!$from_tier) { $val = $this->redis->get($k); }
+                if (!$from_tier && !$ahead) { $val = $this->redis->get($k); }
                 $redis_time = (microtime(true) - $redis_start) * 1000;
 
                 return $this->finish_read($key, $group, $k, $val, $from_tier, $cron_lock_fallback, $start_time, $redis_time, $found);
@@ -3761,15 +4039,20 @@ if (!class_exists('WP_Object_Cache')) {
                 return false;
             }
 
-            // Never serve non-published post objects to guests
-            if (!$this->bypass && is_object($out) && isset($out->post_status) && $out->post_status !== 'publish') {
+            // Never serve non-published post objects to guests. Attachments are 'inherit' for life,
+            // so refusing them only meant a query and a rewrite for every image on every page.
+            if (!$this->bypass && is_object($out) && isset($out->post_status) && $out->post_status !== 'publish'
+                && !($out->post_status === 'inherit' && ($out->post_type ?? '') === 'attachment')) {
                 $found = false;
                 $this->prof_log('UNPUBLISHED_POST', $group . ':' . $key, (microtime(true) - $start_time) * 1000);
                 return false;
             }
 
             $this->runtime_set($group, $key, $out);
-            if (!$from_tier) { $this->local_tier_store($group, $key, $k, $val); }
+            if (!$from_tier) {
+                $this->local_tier_store($group, $key, $k, $val);
+                $this->note_used($group, $key);
+            }
             $found = true;
             $this->stat_inc('redis_hits');
             $this->prof_log('REDIS_HIT', $group . ':' . $key, (microtime(true) - $start_time) * 1000, sprintf(' redis=%.1fms', $redis_time));
@@ -3854,6 +4137,12 @@ if (!class_exists('WP_Object_Cache')) {
                 return $exists;
             }
 
+            if ($this->is_notoptions($group, $key)) {
+                unset($this->runtime[$group][$key]);
+                $this->forget_notoptions();
+                return true;
+            }
+
             if ($this->use_runtime_only_mode()) {
                 unset($this->runtime[$group][$key]);
                 $this->invalidate_persistent($group, $key);
@@ -3896,7 +4185,16 @@ if (!class_exists('WP_Object_Cache')) {
         protected function reset_runtime() {
             $lock = $this->runtime['transient']['doing_cron'] ?? null;
             $this->runtime = [];
+            $this->reset_read_ahead();
             if ($lock !== null) { $this->runtime['transient']['doing_cron'] = $lock; }
+        }
+
+        /** Forget what was read ahead and the notoptions token: the next reads go to Redis. */
+        private function reset_read_ahead() {
+            if ($this->preloaded !== null) { $this->preloaded = []; }
+            $this->notoptions_token = null;
+            $this->notoptions_loaded = false;
+            $this->notoptions_dirty = false;
         }
 
         public function flush($force = false) {
@@ -4027,6 +4325,7 @@ if (!class_exists('WP_Object_Cache')) {
             // Clear from runtime (keeping wp-cron's lock, see reset_runtime)
             $lock = ($group === 'transient') ? ($this->runtime['transient']['doing_cron'] ?? null) : null;
             unset($this->runtime[$group]);
+            $this->reset_read_ahead();
             if ($lock !== null) { $this->runtime['transient']['doing_cron'] = $lock; }
             if ($this->is_excluded_group($group)) return true;
             if ($this->local_tier && $this->local_tier->wants($group, '')) { $this->local_tier->clear(); }
@@ -4089,7 +4388,7 @@ if (!class_exists('WP_Object_Cache')) {
                 $started = microtime(true);
                 try {
                     // A preceding local-tier failure may have switched this request to bypass.
-                    $values = $this->bypass === $was_bypassed ? $this->redis->mGet(array_values($pending)) : false;
+                    $values = $this->bypass === $was_bypassed ? $this->read_batch(array_values($pending)) : false;
                     if (!is_array($values) || count($values) !== count($pending)) {
                         throw new \UnexpectedValueException('Incomplete bulk cache response');
                     }
@@ -4300,8 +4599,11 @@ if (!class_exists('WP_Object_Cache')) {
             foreach ((array)$groups as $g) { if (!in_array($g, $this->non_persistent_groups, true)) { $this->non_persistent_groups[] = $g; } }
         }
         public function switch_to_blog($blog_id) {
+            $this->save_notoptions();
             $this->blog_prefix = (is_multisite()? $blog_id . ':' : '1:');
             $this->runtime = [];
+            $this->reset_read_ahead();
+            if ($this->preloaded !== null) { $this->preload_learn = false; } // The names would be mixed up between sites.
         }
         public function reset() {}
         public function close() { if ($this->redis) { try { $this->redis->close(); } catch (\Throwable $t) {} } }

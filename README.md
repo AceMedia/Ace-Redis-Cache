@@ -10,7 +10,7 @@
 
 # Ace Redis Cache
 
-<a href="readme.txt"><img alt="Version 0.14.1" src="https://img.shields.io/badge/version-0.14.1-f39510?style=flat-square&labelColor=1b1d1e"></a>
+<a href="readme.txt"><img alt="Version 0.15.0" src="https://img.shields.io/badge/version-0.15.0-f39510?style=flat-square&labelColor=1b1d1e"></a>
 <a href="https://wordpress.org/"><img alt="WordPress 5.0 or later" src="https://img.shields.io/badge/WordPress-5.0%2B-f39510?style=flat-square&labelColor=1b1d1e"></a>
 <a href="https://www.php.net/"><img alt="PHP 7.4 to 8.6" src="https://img.shields.io/badge/PHP-7.4%20to%208.6-f39510?style=flat-square&labelColor=1b1d1e"></a>
 <a href="https://github.com/AceMedia/Ace-Redis-Cache/wiki/Requirements-and-hosting"><img alt="Redis recommended" src="https://img.shields.io/badge/Redis-recommended-f39510?style=flat-square&labelColor=1b1d1e"></a>
@@ -205,6 +205,8 @@ All optional. The drop-ins run before WordPress has read its settings, so anythi
 | `ACEREDIS_OC_BYPASS` | `true` turns the object cache off for the request. The emergency switch. |
 | `ACEREDIS_OC_MAX_TTL` | Longest lifetime of any object cache key, in seconds. Wins over the setting. 0 turns the cap off. |
 | `ACEREDIS_OC_MEMBER_READ` | Signed-in front-end requests read the shared object cache. Default on. |
+| `ACEREDIS_OC_NOTOPTIONS_TTL` | Seconds the shared list of options that do not exist may live (default 600). 0 keeps the list per request. |
+| `ACEREDIS_OC_PRELOAD` | Guest and signed-in page views read the entries recent pages used in a few batches instead of one at a time. Default on. |
 | `ACEREDIS_OC_ADMIN_READ` | wp-admin screens read the shared object cache. Default off. |
 | `ACEREDIS_OC_WC_READ` | Basket and checkout requests read the shared object cache. Default off. |
 | `ACEREDIS_OC_SHARED_TRANSIENTS` | `false` stops transients being stored in Redis from signed-in and admin requests. |

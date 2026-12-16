@@ -3338,8 +3338,27 @@ if (!class_exists('WP_Object_Cache')) {
                 if ($this->redis === null) { $this->invalidate_connect_failed = true; $this->note_missed_write(); return; }
             }
             try {
-                $this->redis->del($this->k($key, $group));
-                $this->local_tier_forget($group, $key, $this->k($key, $group));
+                $k = $this->k($key, $group);
+                // A request that cannot read Redis (strict runtime-only) fills its cache from the
+                // database with what is usually exactly the shared copy. Compare before deleting:
+                // one GET instead of one DEL. An absent copy needs no DEL; a different, unreadable
+                // or undecodable one is deleted as before, so a stale shared entry still heals.
+                if ($is_write) {
+                    try { $raw = $this->redis->get($k); } catch (\Throwable $e) { $raw = ''; } // unreadable: delete below
+                    if ($raw === false || $raw === null) {
+                        $this->local_tier_forget($group, $key, $k);
+                        return;
+                    }
+                    $shared = $this->decode_from_store($raw);
+                    if ($shared !== $this->decode_miss_token() && self::change_hash($shared) === self::change_hash($data)) {
+                        $this->local_tier_forget($group, $key, $k);
+                        $this->redis_loaded[$group][$key] = self::change_hash($data);
+                        $this->stat_inc('runtime_only_fills_kept');
+                        return;
+                    }
+                }
+                $this->redis->del($k);
+                $this->local_tier_forget($group, $key, $k);
                 // alloptions carries every autoloaded option, so a change to one of those must drop
                 // it too. WordPress rewrites alloptions itself on such an update (a set of the
                 // 'alloptions' key, handled by the line above); this covers the option's own key
@@ -3880,7 +3899,10 @@ if (!class_exists('WP_Object_Cache')) {
                 if ($this->is_shared_transient($group, $key) && $this->ensure_redis()) {
                     return $this->shared_transient_read($group, $key, $found);
                 }
-                if ($this->member_read_mode) {
+                // WordPress mints a fresh last_changed stamp on every miss and sets it, which
+                // invalidated the shared stamp (and every salted query cache) on each strict
+                // request. The stamp is tiny and never personal, so it may always be read.
+                if ($this->member_read_mode || ($key === 'last_changed' && $this->ensure_redis() && $this->connected)) {
                     $val = $this->member_read($group, $key, $found);
                     if ($found) { return $val; }
                 }

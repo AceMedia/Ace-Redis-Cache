@@ -4,7 +4,7 @@ Tags: cache, redis, performance, object cache, page cache
 Requires at least: 5.0
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 0.15.1
+Stable tag: 0.15.2
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -189,6 +189,10 @@ Under Caching, enable Offline home page and enter a short public message. Visit 
 An existing application manifest or overlapping service worker takes priority. If a custom web app registers its own worker elsewhere in the same path, return true from the aceredis_offline_provider_active filter. On multisite, list the site IDs that should opt in. Each site uses its own scope and cache. The root of a path-based network is excluded so its worker cannot control sibling sites. Turning the setting off retires ARC’s registration on the next browser update or online home-page status check. Existing offline browsers need to reconnect to receive the change.
 
 == Changelog ==
+
+= 0.15.2 =
+* Stop log-in page and admin requests emptying the shared object cache: these requests cannot read Redis, and each entry they loaded from the database used to delete the stored copy, about a hundred keys per request on a busy site. The stored copy is now compared first and kept when it is the same; a copy that differs is still removed.
+* Keep the "last changed" stamps steady: requests that cannot read Redis may now read these stamps, so WordPress no longer makes a new one on each of them and query caches keyed on the stamp stay valid until content really changes.
 
 = 0.15.1 =
 * Refresh edited pages behind a CDN or firewall: background page renders now use ACEREDIS_EARLY_REFRESH_ADDR too. Without it a firewall could turn them away, so a page changed by an edit, or by saving a synced pattern it shows, kept its old copy.
@@ -402,4 +406,4 @@ Cloudflare (optional, off by default). This plugin can ask Cloudflare to clear i
 
 OPcache command line commands send a signed request to this site's own address, so that the web server acts on its own OPcache. Nothing is sent anywhere else.
 
-JavaScript and CSS sources are included under assets/src. The [source for this release](https://github.com/AceMedia/Ace-Redis-Cache/tree/v0.15.1) includes package.json and webpack.config.js for rebuilding the distributed assets with npm ci and npm run build.
+JavaScript and CSS sources are included under assets/src. The [source for this release](https://github.com/AceMedia/Ace-Redis-Cache/tree/v0.15.2) includes package.json and webpack.config.js for rebuilding the distributed assets with npm ci and npm run build.

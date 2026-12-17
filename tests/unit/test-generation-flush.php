@@ -105,11 +105,24 @@ class GenerationFlushTest extends TestCase {
         $this->assertSame('v1', $fresh->get('k1', 'post_meta')); // loads the generation
         $spy->calls = [];
         $this->assertTrue($fresh->flush(true));
-        // The generation INCR, then the purge-due count (its first INCR also sets a TTL). No SCAN.
-        $this->assertSame(['INCR', 'INCR', 'EXPIRE'], $spy->calls);
+        // The generation INCR, one UNLINK of the left generation's options, then the purge-due
+        // count (its first INCR also sets a TTL). No SCAN.
+        $this->assertSame(['INCR', 'UNLINK', 'INCR', 'EXPIRE'], $spy->calls);
         $spy->calls = [];
         $fresh->flush(true);
-        $this->assertSame(['INCR', 'INCR'], $spy->calls);
+        $this->assertSame(['INCR', 'UNLINK', 'INCR'], $spy->calls);
+    }
+
+    public function testFlushDropsTheLeftGenerationsAlloptionsAtOnce() {
+        $r = $this->redis();
+        $c = $this->cache($r, 'acetest:a:');
+        $c->set('alloptions', ['siteurl' => 'https://example.com', 'blogname' => 'Test'], 'options');
+        $c->set('k', 'x', 'post_meta');
+        $old = array_values(array_filter($this->keys('acetest:a:v*'), function ($k) { return substr($k, -19) === ':options:alloptions'; }));
+        $this->assertCount(1, $old);
+        $c->flush(true);
+        $this->assertSame(0, (int) $r->exists($old[0]));
+        $this->assertCount(1, array_filter($this->keys('acetest:a:v*'), function ($k) { return substr($k, -12) === ':post_meta:k'; })); // the rest waits for the purge
     }
 
     public function testFlushesAreCountedUntilAPurgeCoversThem() {

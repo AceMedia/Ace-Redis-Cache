@@ -193,6 +193,7 @@ An existing application manifest or overlapping service worker takes priority. I
 = 0.15.3 =
 * HTML minification no longer deletes a line break inside a tag: one inside a quoted attribute value is kept as a character reference, so a description written over several lines no longer has its lines run together, and one between two attributes becomes a space.
 * Clear old object cache copies after a burst of flushes: each flush is now counted in Redis, and the next cron request queues the clean-up if any are waiting. Before, a flush only queued it from the process that made it, so flushes from processes that end early could leave old copies filling Redis until they expired.
+* Drop the site's loaded-on-every-request options from Redis as soon as its object cache is flushed, instead of leaving the old copy until the clean-up. On a site with large autoloaded options, a fast run of flushes left one large copy per flush and could fill Redis within minutes.
 * Log one line when a site's object cache is flushed 50 times without a clean-up, naming the request and the code that asked for the flush, so the cause of a flush storm can be found.
 
 = 0.15.2 =

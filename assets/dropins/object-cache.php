@@ -3133,6 +3133,9 @@ if (!class_exists('WP_Object_Cache')) {
         /** Move to a new generation with one INCR. Returns false if that was not possible. */
         protected function bump_generation() {
             if ($this->current_generation() === false) { return false; }
+            // The options a site loads on every request are usually its biggest entries. Name them
+            // under the generation being left, so they can go at once rather than wait for the purge.
+            $leaving = [$this->k('alloptions', 'options'), $this->k('notoptions', 'options')];
             try {
                 $gen = $this->redis->rawCommand('INCR', $this->generation_key());
             } catch (\Throwable $e) {
@@ -3142,6 +3145,7 @@ if (!class_exists('WP_Object_Cache')) {
             $this->generation = (int) $gen;
             self::$generation_memo[$this->namespace] = (int) $gen;
             $this->stale_purge_wanted = true;
+            try { $this->redis->rawCommand('UNLINK', ...$leaving); } catch (\Throwable $e) {}
             $this->note_purge_due();
             return true;
         }

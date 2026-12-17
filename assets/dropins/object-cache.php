@@ -2140,6 +2140,7 @@ if (!class_exists('WP_Object_Cache')) {
         protected static $generation_memo = []; // namespace => int (per process)
         protected $stale_purge_wanted = false;  // this process bumped; schedule a purge at shutdown
         private const STALE_PURGE_DELAY = 120;  // seconds, so requests already running can finish
+        private const FLUSH_BURST_LOG_AT = 50;  // flushes since the last purge before one log line names the caller
         protected $post_flush_at = 0;           // when this process last flushed for a post change
         protected $post_flush_pending = false;  // a post change inside the window still owes a flush
         private const POST_FLUSH_WINDOW = 60;   // seconds between post-change flushes per process
@@ -2508,6 +2509,7 @@ if (!class_exists('WP_Object_Cache')) {
             // Lazy clean-up of keys from superseded generations (#27).
             add_action('aceredis_purge_stale_generations', [$this, 'purge_stale_generations']);
             add_action('init', [$this, 'schedule_generation_purge']);
+            add_action('init', [$this, 'queue_purge_if_due'], 20);
             add_action('added_option', [$this, 'forget_notoptions']);
             add_action('shutdown', [$this, 'save_notoptions'], 997);
             add_action('shutdown', [$this, 'save_preload_names'], 998);
@@ -3140,7 +3142,55 @@ if (!class_exists('WP_Object_Cache')) {
             $this->generation = (int) $gen;
             self::$generation_memo[$this->namespace] = (int) $gen;
             $this->stale_purge_wanted = true;
+            $this->note_purge_due();
             return true;
+        }
+
+        protected function purge_due_key() {
+            return $this->namespace . 'purge_due';
+        }
+
+        /**
+         * Count flushes since the last purge, in Redis rather than in this process. A flush from a
+         * process that never reaches WordPress's shutdown (an early page-cache exit, say) cannot
+         * queue its own purge; the next cron request sees the count and queues it instead. A
+         * burst also leaves one log line naming what asked for the flush, so it can be found.
+         */
+        protected function note_purge_due() {
+            try {
+                $n = (int) $this->redis->rawCommand('INCR', $this->purge_due_key());
+                if ($n === 1) { $this->redis->rawCommand('EXPIRE', $this->purge_due_key(), '172800'); }
+            } catch (\Throwable $e) {
+                return;
+            }
+            if ($n !== self::FLUSH_BURST_LOG_AT) { return; }
+            $frames = [];
+            foreach (debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 14) as $frame) { // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_debug_backtrace -- Logged once per burst so the source of repeated flushes can be found.
+                $f = ($frame['class'] ?? '') . ($frame['type'] ?? '') . ($frame['function'] ?? '');
+                if (isset($frame['file'])) {
+                    $f .= ' (' . basename(dirname($frame['file'])) . '/' . basename($frame['file']) . ':' . ($frame['line'] ?? 0) . ')';
+                }
+                $frames[] = $f;
+            }
+            $where = (defined('WP_CLI') && WP_CLI) ? 'wp-cli' : (string) ($_SERVER['REQUEST_METHOD'] ?? '') . ' ' . (string) ($_SERVER['REQUEST_URI'] ?? ''); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized, WordPress.Security.ValidatedSanitizedInput.MissingUnslash -- Written to the error log only, cut to 200 characters.
+            error_log('Ace Redis Cache: ' . $n . ' object cache flushes since the last purge. Latest from ' . substr($where, 0, 200) . ' via ' . implode(' <= ', array_slice($frames, 1))); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- One line per burst of flushes, needed to find what causes it.
+        }
+
+        /** On cron requests, queue the purge if flushes are waiting for one (see note_purge_due). */
+        public function queue_purge_if_due() {
+            if (!(defined('DOING_CRON') && DOING_CRON) || !$this->use_generations || !function_exists('wp_schedule_single_event')) { return; }
+            if (!$this->redis && (!method_exists($this, 'ensure_redis') || !$this->ensure_redis())) { return; }
+            try {
+                $due = $this->redis ? (int) $this->redis->rawCommand('GET', $this->purge_due_key()) : 0;
+            } catch (\Throwable $e) {
+                return;
+            }
+            if ($due < 1) { return; }
+            // The daily purge does not count: it can be most of a day away.
+            $next = wp_next_scheduled('aceredis_purge_stale_generations');
+            if ($next === false || $next > time() + 600) {
+                wp_schedule_single_event(time(), 'aceredis_purge_stale_generations');
+            }
         }
 
         /**
@@ -3191,6 +3241,9 @@ if (!class_exists('WP_Object_Cache')) {
                 } while ($it > 0);
                 $this->unlink_batch($stale);
                 $count += count($stale);
+                // Only flushes up to this generation were covered; a flush during the scan keeps its count.
+                $now = $this->redis->rawCommand('GET', $this->generation_key());
+                if (is_numeric($now) && (int) $now === $gen) { $this->redis->rawCommand('DEL', $this->purge_due_key()); }
             } catch (\Throwable $e) {}
             try { $this->redis->rawCommand('DEL', $lock); } catch (\Throwable $e) {}
             return $count;

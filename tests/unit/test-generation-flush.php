@@ -105,7 +105,40 @@ class GenerationFlushTest extends TestCase {
         $this->assertSame('v1', $fresh->get('k1', 'post_meta')); // loads the generation
         $spy->calls = [];
         $this->assertTrue($fresh->flush(true));
-        $this->assertSame(['INCR'], $spy->calls);
+        // The generation INCR, then the purge-due count (its first INCR also sets a TTL). No SCAN.
+        $this->assertSame(['INCR', 'INCR', 'EXPIRE'], $spy->calls);
+        $spy->calls = [];
+        $fresh->flush(true);
+        $this->assertSame(['INCR', 'INCR'], $spy->calls);
+    }
+
+    public function testFlushesAreCountedUntilAPurgeCoversThem() {
+        $r = $this->redis();
+        $c = $this->cache($r, 'acetest:a:');
+        $c->set('k', 'x', 'post_meta');
+        $c->flush(true);
+        $c->flush(true);
+        $c->flush(true);
+        $this->assertSame('3', $r->rawCommand('GET', 'acetest:a:purge_due'));
+        $this->assertGreaterThan(0, (int) $r->ttl('acetest:a:purge_due'));
+
+        $c->purge_stale_generations();
+        $this->assertSame(0, (int) $r->exists('acetest:a:purge_due'));
+    }
+
+    public function testBurstOfFlushesLogsTheCallerOnce() {
+        $r = $this->redis();
+        $c = $this->cache($r, 'acetest:a:');
+        $c->set('k', 'x', 'post_meta');
+        $log = tempnam(sys_get_temp_dir(), 'arc');
+        $old = ini_set('error_log', $log);
+        for ($i = 0; $i < 60; $i++) { $c->flush(true); }
+        ini_set('error_log', (string) $old);
+        $lines = array_filter(explode("\n", (string) file_get_contents($log)), function ($l) { return strpos($l, 'object cache flushes since the last purge') !== false; });
+        @unlink($log);
+        $this->assertCount(1, $lines);
+        $this->assertStringContainsString('50 object cache flushes', reset($lines));
+        $this->assertStringContainsString('test-generation-flush.php', reset($lines));
     }
 
     public function testOldGenerationUnreadableAndOtherSitesKept() {

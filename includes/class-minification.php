@@ -206,6 +206,23 @@ class Minification {
         // Remove ALL blank lines (lines with only whitespace)
         $html = self::replace('/^\s*$/m', '', $html);
         
+        // A line break inside a tag is content when it sits in a quoted attribute value (a share
+        // description written over several lines) and a separator when it sits between attributes.
+        // Deleting it, as the next step does, ran words together and could join two attributes.
+        // Keep the first as a character reference and turn the second into a space.
+        $html = preg_replace_callback('/<[a-zA-Z][^<>]*\n[^<>]*>/', static function ($m) {
+            $parts = preg_split('/("[^"]*"|\'[^\']*\')/', $m[0], -1, PREG_SPLIT_DELIM_CAPTURE);
+            if ($parts === false) {
+                return $m[0];
+            }
+            foreach ($parts as $i => $part) {
+                $parts[$i] = $i % 2
+                    ? str_replace(["\r\n", "\n"], '&#10;', $part)
+                    : preg_replace('/\s*\n\s*/', ' ', $part);
+            }
+            return implode('', $parts);
+        }, $html) ?? $html;
+
         // Remove all consecutive newlines (collapse multiple newlines into none)
         $html = self::replace('/\n+/', '', $html);
         
